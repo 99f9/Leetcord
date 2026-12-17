@@ -1,0 +1,1414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Leetcord Setup</title>
+<style>
+  :root {
+    --bg: #FFFFFF;
+    --well: #F5F5F7;
+    --well-hover: #EEEEF2;
+    --border: rgba(0, 0, 0, 0.08);
+    --border-hi: rgba(0, 0, 0, 0.16);
+    --ink: #1D1D1F;
+    --ink-sec: #6E6E73;
+    --ink-muted: #86868B;
+    --accent: #5856D6;
+    --blue: #0071E3;
+    --green: #34C759;
+    --rose: #FF3B30;
+
+    --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  button:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+
+  /* Native Frameless Window Root — Concept 10 (Ceramic Halo) */
+  .sheet {
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Synchronized post-intro micro-settle cascade */
+  .sheet.revealed .ui-settle {
+    animation: uiSettle 420ms var(--ease-apple) both;
+    animation-delay: calc(var(--s, 0) * 38ms);
+  }
+
+  @keyframes uiSettle {
+    from { opacity: 0.45; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  /* =========================================================
+     FIRST-SCREEN LIQUID HALO + CAUSTICS (ZERO-BLUR-FILTER GPU)
+     ========================================================= */
+  .halo-film {
+    position: absolute;
+    inset: 0;
+    z-index: 45;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.84);
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+  }
+
+  .halo-film.hidden {
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+  }
+
+  .halo-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .halo-core {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+
+  .glass-squircle {
+    width: 90px;
+    height: 90px;
+    border-radius: 24px;
+    background: linear-gradient(155deg, #7482FF 0%, #5865F2 50%, #4442C9 100%);
+    display: grid;
+    place-items: center;
+    position: relative;
+    overflow: hidden;
+    box-shadow:
+      0 24px 52px rgba(88, 101, 242, 0.36),
+      0 4px 12px rgba(0, 0, 0, 0.08),
+      0 1.5px 0 rgba(255, 255, 255, 0.62) inset,
+      0 -2px 6px rgba(30, 27, 75, 0.22) inset;
+    opacity: 0;
+  }
+
+  .glass-squircle::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.04) 46%, transparent 52%);
+    pointer-events: none;
+  }
+
+  .sq-sheen {
+    position: absolute;
+    inset: -25%;
+    background: linear-gradient(115deg, transparent 36%, rgba(255, 255, 255, 0.64) 50%, transparent 64%);
+    transform: translateX(-130%);
+    pointer-events: none;
+  }
+
+  .halo-title {
+    margin-top: 22px;
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    color: var(--ink);
+    opacity: 0;
+  }
+
+  .halo-sub {
+    margin-top: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-sec);
+    opacity: 0;
+  }
+
+  .skip-chip {
+    position: absolute;
+    bottom: 18px;
+    right: 18px;
+    z-index: 6;
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    background: rgba(255, 255, 255, 0.78);
+    color: var(--ink-sec);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 5px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, transform 120ms var(--ease-apple);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .skip-chip:hover { background: #FFFFFF; color: var(--ink); }
+  }
+  .skip-chip:active { transform: scale(0.95); }
+
+  /* =========================================================
+     TOP DRAGGABLE BAR + AUTHENTIC MACOS TRAFFIC LIGHTS
+     ========================================================= */
+  .topbar {
+    height: 52px;
+    padding: 0 16px 0 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    cursor: default;
+  }
+
+  .traffic {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 4px 2px;
+  }
+
+  .dot-btn {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 0.5px solid rgba(0, 0, 0, 0.14);
+    cursor: pointer;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    transition: transform 110ms var(--ease-apple), filter 120ms ease;
+  }
+  .dot-btn svg {
+    opacity: 0;
+    transition: opacity 130ms ease;
+    pointer-events: none;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .traffic:hover .dot-btn svg { opacity: 0.72; }
+    .dot-btn:hover { filter: brightness(0.94); }
+  }
+  .dot-btn:active { transform: scale(0.88); }
+  .dot-btn.r { background: #FF5F57; }
+  .dot-btn.y { background: #FEBC2E; }
+  .dot-btn.g { background: #28C840; }
+
+  .seg {
+    display: inline-grid;
+    grid-template-columns: repeat(3, 1fr);
+    background: var(--well);
+    border-radius: 999px;
+    padding: 3px;
+    position: relative;
+  }
+
+  .seg-pill {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: calc(33.333% - 2px);
+    height: calc(100% - 6px);
+    border-radius: 999px;
+    background: #FFFFFF;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.09), 0 0 0 0.5px rgba(0, 0, 0, 0.03);
+    transition: transform 260ms var(--ease-apple);
+  }
+  .seg[data-idx="1"] .seg-pill { transform: translateX(100%); }
+  .seg[data-idx="2"] .seg-pill { transform: translateX(200%); }
+
+  .seg-btn {
+    position: relative;
+    z-index: 1;
+    border: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-sec);
+    padding: 4px 12px;
+    cursor: pointer;
+    transition: color 140ms ease;
+  }
+  .seg-btn.active { color: var(--ink); }
+
+  .play-mini {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--well);
+    color: var(--ink-sec);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, transform 120ms var(--ease-apple);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .play-mini:hover { background: #E9E9EE; color: var(--ink); }
+  }
+  .play-mini:active { transform: scale(0.95); }
+
+  /* =========================================================
+     HERO WITH CRISP MODE TRANSITION
+     ========================================================= */
+  .hero {
+    padding: 10px 28px 18px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  .app-ico {
+    width: 56px;
+    height: 56px;
+    border-radius: 16px;
+    background: linear-gradient(155deg, #7482FF 0%, #5865F2 55%, #4644CE 100%);
+    display: grid;
+    place-items: center;
+    position: relative;
+    overflow: hidden;
+    box-shadow:
+      0 12px 26px rgba(88, 101, 242, 0.25),
+      0 1px 0 rgba(255, 255, 255, 0.48) inset;
+    margin-bottom: 12px;
+    transition: transform 240ms var(--ease-apple), box-shadow 240ms ease;
+  }
+  .app-ico::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(255,255,255,0.3) 0%, transparent 48%);
+    pointer-events: none;
+  }
+  .app-ico.busy {
+    animation: subtleBreath 1800ms ease-in-out infinite;
+  }
+  @keyframes subtleBreath {
+    0%, 100% { transform: translateY(0) scale(1); }
+    50%      { transform: translateY(-3px) scale(1.02); }
+  }
+
+  .hero h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.03em; }
+  .hero p { font-size: 13px; color: var(--ink-sec); margin-top: 4px; max-width: 410px; line-height: 1.45; }
+
+  .mode-swap {
+    animation: modeSwap 220ms var(--ease-apple) both;
+  }
+  @keyframes modeSwap {
+    from { opacity: 0.25; transform: translateY(5px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  /* =========================================================
+     BODY — POINTER-LIT BUILD CARDS + SPRING ACCORDION + PROGRESS
+     ========================================================= */
+  .body {
+    padding: 0 24px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .cards {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .card {
+    background: var(--well);
+    border: 1.5px solid transparent;
+    border-radius: 14px;
+    padding: 13px 14px;
+    text-align: left;
+    font-family: inherit;
+    cursor: pointer;
+    position: relative;
+    overflow: hidden;
+    transition:
+      background-color 150ms ease,
+      border-color 160ms ease,
+      box-shadow 180ms ease,
+      transform 140ms var(--ease-apple);
+  }
+
+  /* Subtle Apple cursor-following specular sheen */
+  .card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(140px circle at var(--mx, 50%) var(--my, 50%), rgba(88, 101, 242, 0.09), transparent 70%);
+    opacity: 0;
+    transition: opacity 180ms ease;
+    pointer-events: none;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .card:not(:disabled):hover::before { opacity: 1; }
+    .card:not(:disabled):hover { background: var(--well-hover); transform: translateY(-1px); }
+    .card.selected:hover { background: #FFFFFF; }
+  }
+  .card:not(:disabled):active { transform: scale(0.98); }
+  .card:disabled { opacity: 0.42; cursor: not-allowed; }
+  .card.selected {
+    background: #FFFFFF;
+    border-color: var(--blue);
+    box-shadow: 0 6px 18px rgba(0, 113, 227, 0.1), 0 0 0 3px rgba(0, 113, 227, 0.08);
+  }
+
+  .c-top { display: flex; align-items: center; justify-content: space-between; position: relative; z-index: 1; }
+  .c-name { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+  .c-chk {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1.5px solid #C7C7CC;
+    background: #FFFFFF;
+    display: grid;
+    place-items: center;
+    transition: background-color 160ms ease, border-color 160ms ease, transform 200ms var(--ease-apple);
+  }
+  .card.selected .c-chk {
+    background: var(--blue);
+    border-color: var(--blue);
+    transform: scale(1.06);
+  }
+  .c-chk path {
+    stroke-dasharray: 16;
+    stroke-dashoffset: 16;
+    transition: stroke-dashoffset 220ms var(--ease-apple);
+  }
+  .card.selected .c-chk path {
+    stroke-dashoffset: 0;
+  }
+
+  .c-meta {
+    margin-top: 6px;
+    font-family: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+    font-size: 10.5px;
+    color: var(--ink-muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    position: relative;
+    z-index: 1;
+  }
+  .live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 6px rgba(52, 199, 89, 0.65);
+    flex-shrink: 0;
+  }
+
+  /* Spring Options Accordion */
+  .acc {
+    background: var(--well);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+
+  .acc-btn {
+    width: 100%;
+    border: none;
+    background: transparent;
+    padding: 11px 15px;
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-sec);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    transition: color 140ms ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .acc-btn:hover { color: var(--ink); }
+  }
+  .acc-chev { transition: transform 240ms var(--ease-apple); }
+  .acc.open .acc-chev { transform: rotate(180deg); }
+
+  .acc-grid {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 250ms var(--ease-apple);
+  }
+  .acc.open .acc-grid { grid-template-rows: 1fr; }
+  .acc-inner { overflow: hidden; }
+  .acc-body {
+    padding: 10px 15px 13px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .opt-r {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    color: var(--ink);
+    gap: 10px;
+  }
+
+  .dir-btn {
+    border: 1px solid var(--border);
+    background: #FFFFFF;
+    color: var(--ink-sec);
+    font-family: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+    font-size: 10.5px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    cursor: pointer;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: border-color 140ms ease, color 140ms ease, transform 120ms var(--ease-apple);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .dir-btn:hover { border-color: var(--border-hi); color: var(--ink); }
+  }
+  .dir-btn:active { transform: scale(0.97); }
+
+  /* Physical Squash-and-Stretch macOS Switch */
+  .sw {
+    width: 40px;
+    height: 23px;
+    border-radius: 999px;
+    border: none;
+    background: #D1D1D6;
+    position: relative;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 180ms ease;
+  }
+  .sw::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 19px;
+    height: 19px;
+    border-radius: 999px;
+    background: #FFFFFF;
+    box-shadow: 0 1.5px 4px rgba(0, 0, 0, 0.2);
+    transition: transform 220ms var(--ease-apple), width 120ms ease;
+  }
+  .sw:active::after { width: 23px; }
+  .sw[aria-checked="true"] { background: var(--green); }
+  .sw[aria-checked="true"]::after { transform: translateX(17px); }
+  .sw[aria-checked="true"]:active::after { transform: translateX(13px); }
+
+  /* Live Odometer Progress with Shimmer & Completion Check */
+  .prog {
+    display: none;
+    background: var(--well);
+    border-radius: 14px;
+    padding: 18px;
+  }
+  .prog.show {
+    display: block;
+    animation: modeSwap 260ms var(--ease-apple) both;
+  }
+
+  .prog-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .done-badge {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: rgba(52, 199, 89, 0.16);
+    display: none;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  .done-badge.show {
+    display: grid;
+    animation: badgePop 300ms var(--ease-apple) both;
+  }
+  @keyframes badgePop {
+    from { opacity: 0; transform: scale(0.7); }
+    to   { opacity: 1; transform: scale(1); }
+  }
+  .done-badge path {
+    stroke-dasharray: 20;
+    stroke-dashoffset: 20;
+  }
+  .done-badge.show path {
+    animation: drawDone 360ms var(--ease-apple) 80ms forwards;
+  }
+  @keyframes drawDone { to { stroke-dashoffset: 0; } }
+
+  .tick-w { height: 22px; overflow: hidden; flex: 1; }
+  .tick-l { font-size: 13.5px; font-weight: 600; animation: tickIn 260ms var(--ease-apple) both; }
+  @keyframes tickIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+  .bar {
+    margin-top: 12px;
+    height: 7px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.08);
+    overflow: hidden;
+    position: relative;
+  }
+  .bar-f {
+    height: 100%;
+    width: 100%;
+    transform-origin: left center;
+    transform: scaleX(0);
+    background: linear-gradient(90deg, #0071E3, #5856D6);
+    transition: transform 280ms var(--ease-out);
+    position: relative;
+    overflow: hidden;
+  }
+  .bar-f::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.45) 50%, transparent 100%);
+    transform: translateX(-100%);
+    animation: barShimmer 1.3s linear infinite;
+  }
+  @keyframes barShimmer { to { transform: translateX(100%); } }
+  .bar-f.done { background: var(--green); }
+  .bar-f.done::after, .bar-f.err::after { animation: none; opacity: 0; }
+  .bar-f.err { background: var(--rose); }
+
+  .prog-detail {
+    margin-top: 10px;
+    font-size: 11.5px;
+    color: var(--ink-sec);
+    line-height: 1.4;
+    display: none;
+  }
+  .prog-detail.show { display: block; }
+  .prog-detail.err { color: var(--rose); }
+
+  /* =========================================================
+     FOOTER CTA WITH SPECULAR HOVER SWEEP
+     ========================================================= */
+  .cta-wrap {
+    padding: 0 24px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .cta {
+    height: 46px;
+    width: 100%;
+    border: none;
+    border-radius: 999px;
+    background: var(--ink);
+    color: #FFFFFF;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 10px 22px rgba(29, 29, 31, 0.16);
+    transition:
+      transform 140ms var(--ease-apple),
+      background-color 180ms ease,
+      box-shadow 180ms ease,
+      opacity 140ms ease;
+  }
+  .cta::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(112deg, transparent 32%, rgba(255, 255, 255, 0.2) 50%, transparent 68%);
+    transform: translateX(-115%);
+    transition: transform 480ms var(--ease-out);
+    pointer-events: none;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .cta:hover:not(:disabled)::after { transform: translateX(115%); }
+    .cta:hover:not(:disabled) { background: #2B2B2F; transform: translateY(-1px); box-shadow: 0 13px 26px rgba(29, 29, 31, 0.21); }
+    .cta.danger:hover:not(:disabled) { background: #E63228; }
+    .cta.success:hover:not(:disabled) { background: #2FB851; }
+  }
+  .cta:active:not(:disabled) { transform: scale(0.985) translateY(0); }
+  .cta:disabled { opacity: 0.45; cursor: not-allowed; }
+  .cta.danger { background: var(--rose); box-shadow: 0 10px 22px rgba(255, 59, 48, 0.22); }
+  .cta.success { background: var(--green); box-shadow: 0 10px 22px rgba(52, 199, 89, 0.24); }
+
+  .sub-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    padding: 0 6px;
+  }
+
+  .reset-link {
+    border: none;
+    background: transparent;
+    color: var(--blue);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: none;
+  }
+  .reset-link.show { display: inline; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sheet.revealed .ui-settle, .app-ico.busy, .bar-f::after { animation: none !important; }
+  }
+</style>
+</head>
+<body>
+  <main class="sheet" id="sheet" role="application" aria-label="Leetcord Setup">
+    <!-- Zero-blur-filter 60/120fps Liquid Halo + Caustic Corona Overlay -->
+    <div class="halo-film" id="haloFilm">
+      <canvas class="halo-canvas" id="haloCanvas"></canvas>
+      <div class="halo-core">
+        <div class="glass-squircle" id="hIcon">
+          <div class="sq-sheen" id="hSheen"></div>
+          <svg width="50" height="39" viewBox="0 0 127.14 96.36" fill="#FFFFFF" aria-hidden="true">
+            <path d="M107.7,8.07A105.15,105.15,0,0,0,81.47,0a72.06,72.06,0,0,0-3.36,6.83A97.68,97.68,0,0,0,49,6.83,72.37,72.37,0,0,0,45.64,0,105.89,105.89,0,0,0,19.39,8.09C2.79,32.65-1.71,56.6.54,80.21h0A105.73,105.73,0,0,0,32.71,96.36,77.7,77.7,0,0,0,39.6,85.25a68.42,68.42,0,0,1-10.85-5.18c.91-.66,1.8-1.34,2.66-2a75.57,75.57,0,0,0,64.32,0c.87.71,1.76,1.39,2.66,2a68.68,68.68,0,0,1-10.87,5.19,77,77,0,0,0,6.89,11.1A105.25,105.25,0,0,0,126.6,80.22h0C129.24,52.84,122.09,29.11,107.7,8.07ZM42.45,65.69C36.18,65.69,31,60,31,53s5-12.74,11.43-12.74S54,46,53.89,53,48.84,65.69,42.45,65.69Zm42.24,0C78.41,65.69,73.25,60,73.25,53s5-12.74,11.44-12.74S96.23,46,96.12,53,91.08,65.69,84.69,65.69Z"/>
+          </svg>
+        </div>
+        <div class="halo-title" id="hTitle">Leetcord</div>
+        <div class="halo-sub" id="hSub">Built for Discord Project Phoenix</div>
+      </div>
+      <button class="skip-chip" id="skipBtn" type="button">Skip</button>
+    </div>
+
+    <header class="topbar" id="dragBar">
+      <div class="traffic">
+        <button class="dot-btn r" id="closeWinBtn" type="button" title="Close" aria-label="Close">
+          <svg width="6" height="6" viewBox="0 0 8 8" stroke="#4D0000" stroke-width="1.5" stroke-linecap="round"><path d="M1.5 1.5L6.5 6.5M6.5 1.5L1.5 6.5"/></svg>
+        </button>
+        <button class="dot-btn y" id="minWinBtn" type="button" title="Minimize" aria-label="Minimize">
+          <svg width="6" height="6" viewBox="0 0 8 8" stroke="#6B4800" stroke-width="1.5" stroke-linecap="round"><path d="M1.3 4H6.7"/></svg>
+        </button>
+        <button class="dot-btn g" id="greenDotBtn" type="button" title="Replay Intro" aria-label="Replay Intro">
+          <svg width="6" height="6" viewBox="0 0 8 8" fill="none" stroke="#00550E" stroke-width="1.4" stroke-linecap="round"><path d="M6.4 4A2.4 2.4 0 1 1 5.6 2.2"/></svg>
+        </button>
+      </div>
+      <div class="seg" id="seg" data-idx="0">
+        <div class="seg-pill"></div>
+        <button class="seg-btn active" data-mode="install" data-idx="0" type="button">Install</button>
+        <button class="seg-btn" data-mode="update" data-idx="1" type="button">Update</button>
+        <button class="seg-btn" data-mode="uninstall" data-idx="2" type="button">Remove</button>
+      </div>
+      <button class="play-mini" id="replayBtn" type="button">▶ Intro</button>
+    </header>
+
+    <section class="hero ui-settle" style="--s:0">
+      <div class="app-ico" id="appIco" aria-hidden="true">
+        <svg width="30" height="23" viewBox="0 0 127.14 96.36" fill="#FFFFFF">
+          <path d="M107.7,8.07A105.15,105.15,0,0,0,81.47,0a72.06,72.06,0,0,0-3.36,6.83A97.68,97.68,0,0,0,49,6.83,72.37,72.37,0,0,0,45.64,0,105.89,105.89,0,0,0,19.39,8.09C2.79,32.65-1.71,56.6.54,80.21h0A105.73,105.73,0,0,0,32.71,96.36,77.7,77.7,0,0,0,39.6,85.25a68.42,68.42,0,0,1-10.85-5.18c.91-.66,1.8-1.34,2.66-2a75.57,75.57,0,0,0,64.32,0c.87.71,1.76,1.39,2.66,2a68.68,68.68,0,0,1-10.87,5.19,77,77,0,0,0,6.89,11.1A105.25,105.25,0,0,0,126.6,80.22h0C129.24,52.84,122.09,29.11,107.7,8.07ZM42.45,65.69C36.18,65.69,31,60,31,53s5-12.74,11.43-12.74S54,46,53.89,53,48.84,65.69,42.45,65.69Zm42.24,0C78.41,65.69,73.25,60,73.25,53s5-12.74,11.44-12.74S96.23,46,96.12,53,91.08,65.69,84.69,65.69Z"/>
+        </svg>
+      </div>
+      <h1 id="heroTitle">Install Leetcord</h1>
+      <p id="heroSub">Native Rust plugin hub for Discord Project Phoenix. Zero files patched on disk.</p>
+    </section>
+
+    <section class="body">
+      <div class="cards ui-settle" style="--s:1" id="cards">
+        <button class="card" type="button" data-id="stable" disabled>
+          <div class="c-top"><span class="c-name">Discord Stable</span><span class="c-chk"><svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2 6.3L4.7 8.8L10 3.2" stroke="#FFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+          <div class="c-meta">Scanning…</div>
+        </button>
+        <button class="card" type="button" data-id="canary" disabled>
+          <div class="c-top"><span class="c-name">Discord Canary</span><span class="c-chk"><svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2 6.3L4.7 8.8L10 3.2" stroke="#FFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+          <div class="c-meta">Scanning…</div>
+        </button>
+        <button class="card" type="button" data-id="beta" disabled>
+          <div class="c-top"><span class="c-name">Legacy Beta</span><span class="c-chk"><svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2 6.3L4.7 8.8L10 3.2" stroke="#FFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+          <div class="c-meta">Scanning…</div>
+        </button>
+        <button class="card" type="button" data-id="ptb" disabled>
+          <div class="c-top"><span class="c-name">Discord PTB</span><span class="c-chk"><svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2 6.3L4.7 8.8L10 3.2" stroke="#FFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+          <div class="c-meta">Scanning…</div>
+        </button>
+      </div>
+
+      <div class="acc ui-settle" style="--s:2" id="acc">
+        <button class="acc-btn" id="accBtn" type="button">
+          <span>Options &amp; Install Path</span>
+          <svg class="acc-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="acc-grid"><div class="acc-inner"><div class="acc-body">
+          <div class="opt-r"><span>Start watcher with Windows</span><button class="sw" id="swAutoStart" type="button" role="switch" aria-checked="true"></button></div>
+          <div class="opt-r"><span>Create Start Menu shortcut</span><button class="sw" id="swShortcut" type="button" role="switch" aria-checked="true"></button></div>
+          <div class="opt-r"><span>Directory</span><button class="dir-btn" id="dirBtn" type="button" title="Click to choose install folder">%LocalAppData%\Leetcord</button></div>
+        </div></div></div>
+      </div>
+
+      <div class="prog" id="prog">
+        <div class="prog-top">
+          <span class="done-badge" id="doneBadge">
+            <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M2.5 7.4L5.6 10.4L11.5 3.8" stroke="#34C759" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <div class="tick-w" id="tickW"><div class="tick-l">Preparing…</div></div>
+        </div>
+        <div class="bar"><div class="bar-f" id="barF"></div></div>
+        <div style="margin-top:10px;display:flex;justify-content:space-between;font-family:'Cascadia Mono','JetBrains Mono',Consolas,monospace;font-size:11px;color:#86868B;">
+          <span id="pSteps">Starting…</span>
+          <span id="pPct">0%</span>
+        </div>
+        <div class="prog-detail" id="progDetail"></div>
+      </div>
+    </section>
+
+    <footer class="cta-wrap ui-settle" style="--s:3">
+      <button class="cta" id="cta" type="button" disabled>Scanning Discord builds…</button>
+      <div class="sub-foot">
+        <span id="footStatus">v1.0.0 · 9 built-in plugins · Zero disk edits</span>
+        <button class="reset-link" id="resetLink" type="button">Back</button>
+      </div>
+    </footer>
+  </main>
+
+<script>
+(() => {
+  /* =====================================================================
+     NATIVE RUST <-> WEBVIEW2 BRIDGE
+     ===================================================================== */
+  function postNative(payload) {
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage(typeof payload === 'string' ? payload : JSON.stringify(payload));
+    }
+  }
+
+  /* =====================================================================
+     LOCKED 60/120FPS LIQUID HALO ENGINE (PRE-BAKED SPRITES, ZERO ctx.filter!)
+     ===================================================================== */
+  const sheet = document.getElementById('sheet');
+  const film = document.getElementById('haloFilm');
+  const canvas = document.getElementById('haloCanvas');
+  const ctx = canvas.getContext('2d', { alpha: true });
+  const hIcon = document.getElementById('hIcon');
+  const hSheen = document.getElementById('hSheen');
+  const hTitle = document.getElementById('hTitle');
+  const hSub = document.getElementById('hSub');
+
+  let rafId = null;
+  let t0 = 0;
+
+  // Pre-bake 3 crisp bokeh glow sprites once (0.1ms total, reused every frame!)
+  function bakeBokehSprite(r, g, b) {
+    const c = document.createElement('canvas');
+    c.width = 48;
+    c.height = 48;
+    const x = c.getContext('2d');
+    const grad = x.createRadialGradient(24, 24, 1, 24, 24, 24);
+    grad.addColorStop(0.0, `rgba(${r},${g},${b},0.85)`);
+    grad.addColorStop(0.35, `rgba(${r},${g},${b},0.35)`);
+    grad.addColorStop(1.0, `rgba(${r},${g},${b},0)`);
+    x.fillStyle = grad;
+    x.fillRect(0, 0, 48, 48);
+    return c;
+  }
+
+  const bokehSprites = [
+    bakeBokehSprite(88, 101, 242),
+    bakeBokehSprite(56, 189, 248),
+    bakeBokehSprite(139, 92, 246)
+  ];
+
+  // Deterministic luminous bokeh particles drifting with the caustic waves
+  const motes = Array.from({ length: 28 }, (_, i) => ({
+    angle: (i / 28) * Math.PI * 2 + (i % 3) * 0.19,
+    maxR: 95 + ((i * 41) % 190),
+    size: 8 + (i % 4) * 5,
+    sprite: bokehSprites[i % 3],
+    delay: (i % 7) * 0.025,
+    phase: i * 1.1
+  }));
+
+  function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+  function easeOutCubic(t) { return 1 - Math.pow(1 - clamp01(t), 3); }
+  function easeOutQuart(t) { return 1 - Math.pow(1 - clamp01(t), 4); }
+  function easeInOut(t) { t = clamp01(t); return t < 0.5 ? 2*t*t : 1 - Math.pow(-2*t+2, 2)/2; }
+  function springPop(t) {
+    t = clamp01(t);
+    const c1 = 1.45, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  }
+
+  function sizeCanvas() {
+    const r = film.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(r.width * dpr));
+    canvas.height = Math.max(1, Math.round(r.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  // Zero-blur-filter luminous perimeter aura (4 soft directional edge fades + 4 corner blooms + crisp rim)
+  function drawFastPerimeterAura(w, h, t, alpha, surge) {
+    const depth = 46 + surge * 34;
+    const a1 = 0.24 * alpha;
+    const a2 = 0.18 * alpha;
+
+    // Animated hues orbiting smoothly around the 4 corners
+    const s1 = 0.5 + 0.5 * Math.sin(t * 5.2);
+    const s2 = 0.5 + 0.5 * Math.cos(t * 4.6);
+
+    // Top edge wash
+    let g = ctx.createLinearGradient(0, 0, 0, depth);
+    g.addColorStop(0, `rgba(${Math.round(40 + 48 * s1)}, ${Math.round(108 + 20 * s2)}, 242, ${a1})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, depth);
+
+    // Bottom edge wash
+    g = ctx.createLinearGradient(0, h, 0, h - depth);
+    g.addColorStop(0, `rgba(${Math.round(98 + 45 * s2)}, ${Math.round(86 + 30 * s1)}, 246, ${a1})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, h - depth, w, depth);
+
+    // Left edge wash
+    g = ctx.createLinearGradient(0, 0, depth, 0);
+    g.addColorStop(0, `rgba(56, 189, 248, ${a2})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, depth, h);
+
+    // Right edge wash
+    g = ctx.createLinearGradient(w, 0, w - depth, 0);
+    g.addColorStop(0, `rgba(139, 92, 246, ${a2})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(w - depth, 0, depth, h);
+
+    // 4 soft corner chromatic blooms
+    const corners = [
+      [0, 0, '0,113,227'],
+      [w, 0, '139,92,246'],
+      [w, h, '88,101,242'],
+      [0, h, '56,189,248']
+    ];
+    const cr = 135 + surge * 55;
+    for (const [cx, cy, rgb] of corners) {
+      const rg = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr);
+      rg.addColorStop(0, `rgba(${rgb}, ${0.26 * alpha})`);
+      rg.addColorStop(0.55, `rgba(${rgb}, ${0.07 * alpha})`);
+      rg.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.fillStyle = rg;
+      ctx.fillRect(cx - cr, cy - cr, cr * 2, cr * 2);
+    }
+
+    // Crisp iridescent inner hairline
+    const ang = t * Math.PI * 1.9;
+    const lg = ctx.createLinearGradient(
+      w * 0.5 + Math.cos(ang) * w * 0.5, h * 0.5 + Math.sin(ang) * h * 0.5,
+      w * 0.5 - Math.cos(ang) * w * 0.5, h * 0.5 - Math.sin(ang) * h * 0.5
+    );
+    lg.addColorStop(0, `rgba(0, 113, 227, ${0.65 * alpha})`);
+    lg.addColorStop(0.5, `rgba(139, 92, 246, ${0.68 * alpha})`);
+    lg.addColorStop(1, `rgba(56, 189, 248, ${0.62 * alpha})`);
+    ctx.strokeStyle = lg;
+    ctx.lineWidth = 3 + surge * 1.5;
+    ctx.strokeRect(1.5, 1.5, w - 3, h - 3);
+  }
+
+  function drawFrame(now) {
+    const dur = 2950;
+    const raw = (now - t0) / dur;
+    const t = clamp01(raw);
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = canvas.width / dpr;
+    const h = canvas.height / dpr;
+    const cx = w * 0.5;
+    const cy = h * 0.43;
+    ctx.clearRect(0, 0, w, h);
+
+    const fadeOut = 1 - easeInOut((t - 0.72) / 0.28);
+    const edgeIn = easeOutCubic(t / 0.22);
+    const surge = Math.sin(clamp01((t - 0.44) / 0.34) * Math.PI);
+
+    // 1. Fast Zero-Blur-Filter Pearlescent Window Perimeter Aura
+    const ea = edgeIn * fadeOut;
+    if (ea > 0.01) {
+      drawFastPerimeterAura(w, h, t, ea, surge);
+    }
+
+    // 2. Soft Optical Rays radiating smoothly behind the squircle (pure radial+linear gradients, 0 blur filter!)
+    const rayEnv = Math.sin(clamp01((t - 0.12) / 0.68) * Math.PI) * fadeOut;
+    if (rayEnv > 0.01) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(t * 0.34);
+      for (let i = 0; i < 8; i++) {
+        ctx.rotate(Math.PI / 4);
+        const rg = ctx.createLinearGradient(0, 0, 0, -230);
+        rg.addColorStop(0, `rgba(88, 101, 242, ${0.12 * rayEnv})`);
+        rg.addColorStop(0.55, `rgba(56, 189, 248, ${0.05 * rayEnv})`);
+        rg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.moveTo(-10, 0);
+        ctx.lineTo(10, 0);
+        ctx.lineTo(48, -230);
+        ctx.lineTo(-48, -230);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Ambient luminous center halo behind icon
+      const cg = ctx.createRadialGradient(0, 0, 12, 0, 0, 140);
+      cg.addColorStop(0, `rgba(88, 101, 242, ${0.24 * rayEnv})`);
+      cg.addColorStop(0.5, `rgba(139, 92, 246, ${0.09 * rayEnv})`);
+      cg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 140, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 3. Concentric Liquid Caustic Shockwaves (layered translucent ribbon strokes — zero ctx.filter!)
+    for (let k = 0; k < 3; k++) {
+      const rt = clamp01((t - (0.10 + k * 0.10)) / 0.58);
+      if (rt <= 0 || rt >= 1) continue;
+      const rad = 36 + easeOutQuart(rt) * 290;
+      const baseA = Math.sin(rt * Math.PI) * (0.36 - k * 0.06) * fadeOut;
+
+      ctx.save();
+      ctx.beginPath();
+      for (let a = 0; a <= Math.PI * 2 + 0.09; a += 0.09) {
+        const wobble = Math.sin(a * 4 + t * 7.2 + k * 2.1) * (5 + rt * 10)
+                     + Math.cos(a * 6 - t * 5.4) * 3.5;
+        const px = cx + Math.cos(a) * (rad + wobble);
+        const py = cy + Math.sin(a) * (rad + wobble);
+        if (a === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+
+      const rgb = k === 1 ? '56,189,248' : (k === 2 ? '139,92,246' : '88,101,242');
+      // Soft outer feathered band
+      ctx.strokeStyle = `rgba(${rgb}, ${baseA * 0.24})`;
+      ctx.lineWidth = 26 - k * 3;
+      ctx.stroke();
+      // Mid luminous band
+      ctx.strokeStyle = `rgba(${rgb}, ${baseA * 0.45})`;
+      ctx.lineWidth = 11 - k * 1.5;
+      ctx.stroke();
+      // Crisp specular liquid core hairline
+      ctx.strokeStyle = `rgba(${rgb}, ${baseA * 0.78})`;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4. Pre-baked Bokeh Motes drifting gently outward
+    if (t > 0.10 && fadeOut > 0.02) {
+      ctx.save();
+      for (const m of motes) {
+        const mt = clamp01((t - 0.10 - m.delay) / 0.68);
+        if (mt <= 0 || mt >= 1) continue;
+        const r = 34 + easeOutCubic(mt) * m.maxR;
+        const a = m.angle + mt * 0.45;
+        const x = cx + Math.cos(a) * r;
+        const y = cy + Math.sin(a) * r - mt * 18;
+        const twinkle = 0.55 + 0.45 * Math.sin(t * 13 + m.phase);
+        ctx.globalAlpha = Math.sin(mt * Math.PI) * 0.62 * twinkle * fadeOut;
+        ctx.drawImage(m.sprite, x - m.size * 0.5, y - m.size * 0.5, m.size, m.size);
+      }
+      ctx.restore();
+    }
+
+    // 5. Squircle Spring Entry + Diagonal Glass Sheen + Focus-Rack Typography
+    const pop = springPop((t - 0.05) / 0.25);
+    const iconAlpha = easeOutCubic((t - 0.04) / 0.14) * fadeOut;
+    const tilt = (1 - easeOutCubic((t - 0.05) / 0.28)) * -4.2;
+    const exitLift = (1 - fadeOut) * -24;
+    hIcon.style.opacity = String(iconAlpha);
+    hIcon.style.transform = `translateY(${((1 - clamp01(pop)) * 18 + exitLift).toFixed(2)}px) scale(${(0.80 + 0.20 * pop).toFixed(4)}) rotate(${tilt.toFixed(2)}deg)`;
+
+    const sheenT = clamp01((t - 0.25) / 0.24);
+    hSheen.style.transform = `translateX(${(-130 + sheenT * 260).toFixed(1)}%)`;
+
+    const titleT = easeOutCubic((t - 0.17) / 0.24);
+    const outBlur = (1 - fadeOut) * 12;
+    hTitle.style.opacity = String(titleT * fadeOut);
+    hTitle.style.filter = `blur(${((1 - titleT) * 14 + outBlur).toFixed(2)}px)`;
+    hTitle.style.transform = `translateY(${((1 - titleT) * 10 + exitLift * 0.55).toFixed(2)}px)`;
+
+    const subT = easeOutCubic((t - 0.27) / 0.22);
+    hSub.style.opacity = String(subT * fadeOut);
+    hSub.style.filter = `blur(${((1 - subT) * 9 + outBlur).toFixed(2)}px)`;
+    hSub.style.transform = `translateY(${((1 - subT) * 8 + exitLift * 0.45).toFixed(2)}px)`;
+
+    film.style.background = `rgba(255, 255, 255, ${(0.84 * fadeOut).toFixed(3)})`;
+    film.style.backdropFilter = `blur(${(22 * fadeOut).toFixed(1)}px) saturate(${(100 + 65 * fadeOut).toFixed(0)}%)`;
+    film.style.webkitBackdropFilter = film.style.backdropFilter;
+
+    if (raw < 1) {
+      rafId = requestAnimationFrame(drawFrame);
+    } else {
+      stopFilm(true);
+    }
+  }
+
+  function stopFilm(cascade = false) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+    film.classList.add('hidden');
+    if (cascade) {
+      sheet.classList.remove('revealed');
+      void sheet.offsetWidth;
+      sheet.classList.add('revealed');
+    }
+  }
+
+  function startFilm() {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      stopFilm(false);
+      return;
+    }
+    cancelAnimationFrame(rafId);
+    sheet.classList.remove('revealed');
+    film.classList.remove('hidden');
+    sizeCanvas();
+    t0 = performance.now();
+    rafId = requestAnimationFrame(drawFrame);
+  }
+
+  /* =====================================================================
+     WINDOW CONTROLS, DRAGGING & KEYBOARD
+     ===================================================================== */
+  document.getElementById('dragBar').addEventListener('mousedown', e => {
+    if (e.button !== 0 || e.target.closest('button')) return;
+    postNative({ cmd: 'drag' });
+  });
+  document.getElementById('closeWinBtn').addEventListener('click', () => postNative({ cmd: 'close' }));
+  document.getElementById('minWinBtn').addEventListener('click', () => postNative({ cmd: 'minimize' }));
+  document.getElementById('greenDotBtn').addEventListener('click', () => { if (state !== 'busy') startFilm(); });
+  document.getElementById('skipBtn').addEventListener('click', () => stopFilm(true));
+  document.getElementById('replayBtn').addEventListener('click', () => { if (state !== 'busy') startFilm(); });
+
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !film.classList.contains('hidden')) {
+      stopFilm(true);
+    }
+  });
+
+  // Subtle pointer specular highlight tracking on build cards
+  const cards = document.getElementById('cards');
+  cards.addEventListener('pointermove', e => {
+    const c = e.target.closest('.card');
+    if (!c || c.disabled) return;
+    const r = c.getBoundingClientRect();
+    c.style.setProperty('--mx', `${(e.clientX - r.left).toFixed(1)}px`);
+    c.style.setProperty('--my', `${(e.clientY - r.top).toFixed(1)}px`);
+  });
+
+  /* =====================================================================
+     REAL INSTALLER STATE & UI
+     ===================================================================== */
+  const seg = document.getElementById('seg');
+  const acc = document.getElementById('acc');
+  const prog = document.getElementById('prog');
+  const doneBadge = document.getElementById('doneBadge');
+  const tickW = document.getElementById('tickW');
+  const barF = document.getElementById('barF');
+  const pSteps = document.getElementById('pSteps');
+  const pPct = document.getElementById('pPct');
+  const progDetail = document.getElementById('progDetail');
+  const cta = document.getElementById('cta');
+  const appIco = document.getElementById('appIco');
+  const heroTitle = document.getElementById('heroTitle');
+  const heroSub = document.getElementById('heroSub');
+  const footStatus = document.getElementById('footStatus');
+  const resetLink = document.getElementById('resetLink');
+  const swAutoStart = document.getElementById('swAutoStart');
+  const swShortcut = document.getElementById('swShortcut');
+  const dirBtn = document.getElementById('dirBtn');
+
+  let mode = 'install';
+  let state = 'idle'; // idle | busy | done | error
+  let scanData = null;
+  let installDir = '';
+
+  function pulseHeroText() {
+    heroTitle.classList.remove('mode-swap');
+    heroSub.classList.remove('mode-swap');
+    void heroTitle.offsetWidth;
+    heroTitle.classList.add('mode-swap');
+    heroSub.classList.add('mode-swap');
+  }
+
+  function getSelectedIds() {
+    return [...document.querySelectorAll('.card.selected:not(:disabled)')].map(c => c.dataset.id);
+  }
+
+  function syncWindowHeight() {
+    const open = acc.classList.contains('open') && state === 'idle' && mode !== 'uninstall';
+    postNative({ cmd: 'resize', height: open ? 644 : 548 });
+  }
+
+  function sync(animateText = false) {
+    const sel = getSelectedIds();
+    cta.classList.remove('danger', 'success');
+    appIco.classList.toggle('busy', state === 'busy');
+    resetLink.classList.toggle('show', state === 'done' || state === 'error');
+
+    if (state === 'idle') {
+      cards.style.display = mode === 'uninstall' ? 'none' : 'grid';
+      acc.style.display = mode === 'uninstall' ? 'none' : 'block';
+      prog.classList.remove('show');
+      doneBadge.classList.remove('show');
+      progDetail.classList.remove('show', 'err');
+      barF.classList.remove('done', 'err');
+
+      if (mode === 'install') {
+        heroTitle.textContent = 'Install Leetcord';
+        heroSub.textContent = 'Native Rust plugin hub for Discord Project Phoenix. Zero files patched on disk.';
+        cta.disabled = sel.length === 0;
+        cta.textContent = sel.length ? `Install on ${sel.length} build${sel.length > 1 ? 's' : ''}` : 'Select a build';
+      } else if (mode === 'update') {
+        heroTitle.textContent = 'Update Leetcord';
+        heroSub.textContent = 'Refreshes binaries while preserving your config and Message Logger store.';
+        cta.disabled = sel.length === 0;
+        cta.textContent = sel.length ? `Update ${sel.length} build${sel.length > 1 ? 's' : ''}` : 'Select a build';
+      } else {
+        heroTitle.textContent = 'Remove Leetcord';
+        heroSub.textContent = 'Stops the background watcher and removes startup entries. Discord stays stock.';
+        cta.disabled = false;
+        cta.classList.add('danger');
+        cta.textContent = 'Uninstall Leetcord';
+      }
+      if (animateText) pulseHeroText();
+    } else if (state === 'busy') {
+      cards.style.display = 'none';
+      acc.style.display = 'none';
+      prog.classList.add('show');
+      doneBadge.classList.remove('show');
+      cta.disabled = true;
+      cta.textContent = mode === 'uninstall' ? 'Removing…' : (mode === 'update' ? 'Updating…' : 'Installing…');
+    } else if (state === 'done') {
+      doneBadge.classList.add('show');
+      cta.disabled = false;
+      cta.classList.add('success');
+      cta.textContent = mode === 'uninstall' ? 'Close Installer' : 'Open Discord Phoenix';
+    } else if (state === 'error') {
+      doneBadge.classList.remove('show');
+      cta.disabled = false;
+      cta.textContent = 'Try Again';
+    }
+    syncWindowHeight();
+  }
+
+  function applyScan(data) {
+    scanData = data;
+    installDir = data.installDir || '';
+    dirBtn.textContent = data.installDirDisplay || data.installDir || '%LocalAppData%\\Leetcord';
+    dirBtn.title = installDir;
+    swAutoStart.setAttribute('aria-checked', String(data.autoStart !== false));
+    swShortcut.setAttribute('aria-checked', String(data.shortcut !== false));
+
+    const order = ['stable', 'canary', 'beta', 'ptb'];
+    const labels = { stable: 'Discord Stable', canary: 'Discord Canary', beta: 'Legacy Beta', ptb: 'Discord PTB' };
+    const map = {};
+    (data.builds || []).forEach(b => { map[b.id] = b; });
+
+    const saved = (data.savedChannels || '').toLowerCase();
+    const savedSet = new Set(saved.split(',').map(s => s.trim()).filter(Boolean));
+    const useSaved = savedSet.size > 0;
+
+    cards.innerHTML = order.map(id => {
+      const b = map[id];
+      const found = !!(b && b.found);
+      let checked = false;
+      if (found) {
+        if (useSaved) checked = savedSet.has('all') || savedSet.has(id);
+        else checked = (id === 'stable' || id === 'canary');
+      }
+      const meta = found
+        ? (b.running
+            ? `<span class="live-dot"></span>${b.version} · PID ${b.pid}`
+            : `${b.version}`)
+        : 'Not installed';
+      return `
+        <button class="card ${checked ? 'selected' : ''}" type="button" data-id="${id}" ${found ? '' : 'disabled'}>
+          <div class="c-top">
+            <span class="c-name">${labels[id]}</span>
+            <span class="c-chk"><svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2 6.3L4.7 8.8L10 3.2" stroke="#FFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </div>
+          <div class="c-meta">${meta}</div>
+        </button>
+      `;
+    }).join('');
+
+    if (getSelectedIds().length === 0) {
+      const firstAvail = cards.querySelector('.card:not(:disabled)');
+      if (firstAvail) firstAvail.classList.add('selected');
+    }
+
+    const ver = data.installedVersion || 'v1.0.0';
+    footStatus.textContent = data.installed
+      ? `${ver} installed · ${data.watcherRunning ? 'Watcher running' : 'Watcher stopped'}`
+      : 'v1.0.0 · 9 built-in plugins · Zero disk edits';
+
+    sync(false);
+  }
+
+  window.__onNativeEvent = function(ev) {
+    if (!ev || typeof ev !== 'object') return;
+    if (ev.type === 'scan') {
+      applyScan(ev);
+    } else if (ev.type === 'folder') {
+      if (ev.path) {
+        installDir = ev.path;
+        dirBtn.textContent = ev.path;
+        dirBtn.title = ev.path;
+      }
+    } else if (ev.type === 'progress') {
+      tickW.innerHTML = `<div class="tick-l">${ev.message || 'Working…'}</div>`;
+      const pct = Math.max(0, Math.min(100, Number(ev.pct) || 0));
+      barF.style.transform = `scaleX(${pct / 100})`;
+      pPct.textContent = `${pct}%`;
+      pSteps.textContent = ev.stepText || `${pct}%`;
+    } else if (ev.type === 'done') {
+      barF.style.transform = 'scaleX(1)';
+      barF.classList.add('done');
+      pPct.textContent = '100%';
+      pSteps.textContent = ev.stepText || 'Complete';
+      tickW.innerHTML = `<div class="tick-l">${ev.message || 'Complete'}</div>`;
+      heroTitle.textContent = ev.title || 'You’re all set';
+      heroSub.textContent = ev.subtitle || 'Watcher is running silently. Open Discord Settings → Leetcord.';
+      pulseHeroText();
+      if (ev.detail) {
+        progDetail.textContent = ev.detail;
+        progDetail.classList.add('show');
+      }
+      state = 'done';
+      sync(false);
+      postNative({ cmd: 'scan' });
+    } else if (ev.type === 'error') {
+      barF.classList.add('err');
+      tickW.innerHTML = `<div class="tick-l">${ev.message || 'Operation failed'}</div>`;
+      pSteps.textContent = 'Stopped';
+      if (ev.detail) {
+        progDetail.textContent = ev.detail;
+        progDetail.classList.add('show', 'err');
+      }
+      heroTitle.textContent = 'Action needed';
+      heroSub.textContent = 'Review the message below and try again.';
+      pulseHeroText();
+      state = 'error';
+      sync(false);
+    }
+  };
+
+  seg.addEventListener('click', e => {
+    const b = e.target.closest('.seg-btn');
+    if (!b || state === 'busy' || b.dataset.mode === mode) return;
+    mode = b.dataset.mode;
+    seg.dataset.idx = b.dataset.idx;
+    seg.querySelectorAll('.seg-btn').forEach(x => x.classList.toggle('active', x === b));
+    state = 'idle';
+    sync(true);
+  });
+
+  cards.addEventListener('click', e => {
+    const c = e.target.closest('.card');
+    if (!c || c.disabled || state !== 'idle') return;
+    c.classList.toggle('selected');
+    sync(false);
+  });
+
+  document.getElementById('accBtn').addEventListener('click', () => {
+    acc.classList.toggle('open');
+    syncWindowHeight();
+  });
+
+  [swAutoStart, swShortcut].forEach(s => s.addEventListener('click', () => {
+    s.setAttribute('aria-checked', String(s.getAttribute('aria-checked') !== 'true'));
+  }));
+
+  dirBtn.addEventListener('click', () => {
+    if (state === 'idle') postNative({ cmd: 'browse_folder', current: installDir });
+  });
+
+  resetLink.addEventListener('click', () => {
+    if (state === 'busy') return;
+    state = 'idle';
+    sync(true);
+  });
+
+  cta.addEventListener('click', () => {
+    if (state === 'busy') return;
+    if (state === 'done') {
+      if (mode === 'uninstall') {
+        postNative({ cmd: 'close' });
+      } else {
+        postNative({ cmd: 'open_discord', channels: getSelectedIds() });
+      }
+      return;
+    }
+
+    state = 'busy';
+    barF.classList.remove('done', 'err');
+    barF.style.transform = 'scaleX(0.06)';
+    progDetail.classList.remove('show', 'err');
+    pPct.textContent = '5%';
+    pSteps.textContent = 'Starting…';
+    tickW.innerHTML = `<div class="tick-l">${mode === 'uninstall' ? 'Stopping background watcher…' : 'Preparing Leetcord setup…'}</div>`;
+    sync(false);
+
+    postNative({
+      cmd: mode,
+      channels: getSelectedIds(),
+      autoStart: swAutoStart.getAttribute('aria-checked') === 'true',
+      shortcut: swShortcut.getAttribute('aria-checked') === 'true',
+      installDir: installDir
+    });
+  });
+
+  startFilm();
+  postNative({ cmd: 'scan' });
+})();
+</script>
+</body>
+</html>

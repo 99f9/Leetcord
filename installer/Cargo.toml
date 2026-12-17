@@ -1,0 +1,8 @@
+[package]
+name = "leetcord-setup"
+version = "1.0.0"
+edition = "2021"
+
+[[bin]]
+name = "LeetcordSetup"
+path = "src/main.rs"

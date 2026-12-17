@@ -1,0 +1,17 @@
+/target/
+/dist/
+/release/
+*.exe
+*.dll
+*.pdb
+*.zip
+*.log
+*.old.*
+leetcord_config.ini
+leetcord_msglog_store.txt
+leetcord_offsets.json
+leetcord_channels.txt
+AGENTS.md
+agents.md
+.DS_Store
+Thumbs.db
