@@ -14,7 +14,7 @@ Client mod for Discord Project Phoenix (Windows x64).
 
 Adds a **Leetcord** tab directly inside Discord Phoenix's User Settings at runtime (no files patched on disk).
 
-Tested on Discord Phoenix `2.0.35785.0` (Stable), `2.0.36292.0` (Canary), and Beta `0.1.0.2208` ([sunbird.tools](https://sunbird.tools)).
+Tested on Discord Phoenix `2.0.35785.0` (Stable), `2.0.36292.0` (Canary), and Beta `0.1.0.2208`.
 
 ## Plugins
 
