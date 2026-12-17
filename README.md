@@ -10,7 +10,7 @@ Client mod for Discord Project Phoenix (Windows x64).
 
 </div>
 
-> Still in development — no public release yet.
+> Still in development.
 
 Adds a **Leetcord** tab directly inside Discord Phoenix's User Settings at runtime (no files patched on disk).
 
