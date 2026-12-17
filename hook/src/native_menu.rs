@@ -722,10 +722,10 @@ fn resolve_user_voice_items(
     u32,
     u32,
 ) {
-    let mut stride = 0x210u32;
-    let mut props_off = 0x20u32;
-    let mut props_size = 0x1E0u32;
-    let mut disc = 2u32;
+    let stride = 0x210u32;
+    let props_off = 0x20u32;
+    let props_size = 0x1E0u32;
+    let disc = 2u32;
 
     let Some(mute_sb_off) = find_subslice(pe.rdata, b"MUTE_SOUNDBOARD") else {
         return (None, None, None, None, stride, props_off, props_size, disc);
@@ -736,69 +736,95 @@ fn resolve_user_voice_items(
     let mute_sb_rva = pe.rdata_rva + mute_sb_off as u32;
     let dis_vid_rva = pe.rdata_rva + dis_vid_off as u32;
 
-    let mut voice_items_bounds: Option<(u32, u32)> = None;
+    let mut best: Option<(u32, Option<u32>, Option<u32>, Option<u32>, u32, u32, u32, u32)> = None;
+    let mut seen_fns: Vec<u32> = Vec::new();
+
     for lea_rva in find_leas_to_rva(pe, mute_sb_rva) {
-        if let Some((fb, fe)) = pe.enclosing_function(lea_rva) {
-            if (300..2500).contains(&(fe - fb)) && fn_references_rva(pe, fb, fe, dis_vid_rva) {
-                voice_items_bounds = Some((fb, fe));
-                break;
-            }
+        let Some((vfb, vfe)) = pe.enclosing_function(lea_rva) else {
+            continue;
+        };
+        if seen_fns.contains(&vfb) {
+            continue;
         }
-    }
+        seen_fns.push(vfb);
+        if !(300..4000).contains(&(vfe - vfb)) || !fn_references_rva(pe, vfb, vfe, dis_vid_rva) {
+            continue;
+        }
 
-    let Some((vfb, vfe)) = voice_items_bounds else {
-        return (None, None, None, None, stride, props_off, props_size, disc);
-    };
+        let mut cur_stride = stride;
+        let mut cur_props_off = props_off;
+        let mut cur_props_size = props_size;
+        let mut cur_disc = disc;
+        let mut vec_push_rva: Option<u32> = None;
+        let mut vec_grow_rva: Option<u32> = None;
+        let mut props_new_rva: Option<u32> = None;
 
-    let mut vec_push_rva: Option<u32> = None;
-    let mut vec_grow_rva: Option<u32> = None;
-    let mut props_new_rva: Option<u32> = None;
-
-    for tgt in raw_e8_targets(pe, vfb, vfe) {
-        if vec_push_rva.is_none() || vec_grow_rva.is_none() {
-            if let Some((is_push, st)) = extract_vec_push_or_grow(pe, tgt) {
-                if is_push {
-                    vec_push_rva = Some(tgt);
-                } else {
-                    vec_grow_rva = Some(tgt);
+        for tgt in raw_e8_targets(pe, vfb, vfe) {
+            if vec_push_rva.is_none() || vec_grow_rva.is_none() {
+                if let Some((is_push, st)) = extract_vec_push_or_grow(pe, tgt) {
+                    if is_push {
+                        vec_push_rva = Some(tgt);
+                    } else {
+                        vec_grow_rva = Some(tgt);
+                    }
+                    cur_stride = st;
+                    continue;
                 }
-                stride = st;
-                continue;
             }
-        }
-        if props_new_rva.is_none() {
-            // Check direct inner or 1-level wrapper (`MenuItem::checkbox` 20..90B -> inner 70..240B)
-            if let Some((pn, po, ps, d)) = inspect_checkbox_inner(pe, tgt) {
-                props_new_rva = Some(pn);
-                props_off = po;
-                props_size = ps;
-                disc = d;
-            } else if let Some((wfb, wfe)) = pe.enclosing_function(tgt) {
-                if wfb == tgt && (20..90).contains(&(wfe - wfb)) {
-                    for inner in raw_e8_targets(pe, wfb, wfe) {
-                        if let Some((pn, po, ps, d)) = inspect_checkbox_inner(pe, inner) {
-                            props_new_rva = Some(pn);
-                            props_off = po;
-                            props_size = ps;
-                            disc = d;
-                            break;
+            if props_new_rva.is_none() {
+                // Check direct inner or 1-level wrapper (`MenuItem::checkbox` 20..90B -> inner 70..240B)
+                if let Some((pn, po, ps, d)) = inspect_checkbox_inner(pe, tgt) {
+                    props_new_rva = Some(pn);
+                    cur_props_off = po;
+                    cur_props_size = ps;
+                    cur_disc = d;
+                } else if let Some((wfb, wfe)) = pe.enclosing_function(tgt) {
+                    if wfb == tgt && (20..90).contains(&(wfe - wfb)) {
+                        for inner in raw_e8_targets(pe, wfb, wfe) {
+                            if let Some((pn, po, ps, d)) = inspect_checkbox_inner(pe, inner) {
+                                props_new_rva = Some(pn);
+                                cur_props_off = po;
+                                cur_props_size = ps;
+                                cur_disc = d;
+                                break;
+                            }
                         }
                     }
                 }
             }
         }
+
+        if props_new_rva.is_some() {
+            return (
+                Some(vfb),
+                props_new_rva,
+                vec_push_rva,
+                vec_grow_rva,
+                cur_stride,
+                cur_props_off,
+                cur_props_size,
+                cur_disc,
+            );
+        }
+        if best.is_none() && (vec_push_rva.is_some() || vec_grow_rva.is_some()) {
+            best = Some((
+                vfb,
+                props_new_rva,
+                vec_push_rva,
+                vec_grow_rva,
+                cur_stride,
+                cur_props_off,
+                cur_props_size,
+                cur_disc,
+            ));
+        }
     }
 
-    (
-        Some(vfb),
-        props_new_rva,
-        vec_push_rva,
-        vec_grow_rva,
-        stride,
-        props_off,
-        props_size,
-        disc,
-    )
+    if let Some((vfb, pn, vp, vg, st, po, ps, d)) = best {
+        (Some(vfb), pn, vp, vg, st, po, ps, d)
+    } else {
+        (None, None, None, None, stride, props_off, props_size, disc)
+    }
 }
 
 fn resolve_audio_device_items(

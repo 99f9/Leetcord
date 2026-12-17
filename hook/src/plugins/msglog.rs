@@ -3253,8 +3253,8 @@ fn resolve_chat_ui_hooks(pe: &PeView) -> ChatUiHooks {
     if let Some(sm_rva) = style_mut_rva {
         ui.style_mut_rva = Some(sm_rva);
         let sm_off = (sm_rva - trva) as usize;
-        let lo = sm_off.saturating_sub(0x10_0000);
-        let hi = (sm_off + 0x4_0000).min(text.len());
+        let lo = sm_off.saturating_sub(0x20_0000);
+        let hi = (sm_off + 0x8_0000).min(text.len());
         let ch = &text[lo..hi];
         let mut flex_off: Option<u32> = None;
         let mut flag1_setters: Vec<(u32, u32)> = Vec::new(); // (fn_rva, field_off)

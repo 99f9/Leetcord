@@ -590,21 +590,36 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
         }
     };
 
+    // Helper: validates whether `cand_rva` is `category_header_render(out, cat)`
+    // (`cmp dword ptr [rdx], 1` = `83 3A 01` in first 0x28 bytes and discriminants 2 & 3 in 0x80 bytes).
+    let looks_like_category_header_render = |rva: u32| -> bool {
+        if let Some(code) = pe.text_slice(rva, 0x80) {
+            let has_cmp_tag = code[..0x28.min(code.len())]
+                .windows(3)
+                .any(|w| w == [0x83, 0x3A, 0x01]);
+            let has_disc_3 = code.windows(5).any(|w| w == [0xB8, 0x03, 0x00, 0x00, 0x00]);
+            let has_disc_2 = code.windows(5).any(|w| w == [0xB8, 0x02, 0x00, 0x00, 0x00]);
+            has_cmp_tag && has_disc_3 && has_disc_2
+        } else {
+            false
+        }
+    };
+
     // Helper: traces `lea1 -> collect -> (optional Filter::next) -> section_visible_pred`
     // Handles both non-inlined `Filter::next` (Beta / Stable 101321) and inlined `Filter::next`
-    // (Canary 101441+), returning `Some(pred_rva)` only for the real `host::sidebar::main` pair.
-    let resolve_pred_from_lea1 = |lea1: u32| -> Option<u32> {
-        let (_, collect_rva) = find_first_call(pe, lea1 + 7, 0x80)?;
+    // (Canary 101441+), returning `Some((collect_call_rva, pred_rva))` only for `host::sidebar::main`.
+    let resolve_pred_from_lea1 = |lea1: u32| -> Option<(u32, u32)> {
+        let (collect_call_rva, collect_rva) = find_first_call(pe, lea1 + 7, 0xE0)?;
         let (_, first_in_collect) = find_first_call(pe, collect_rva, 0x80)?;
         // Case A (Canary 2.0.101441+): `Filter::next` was inlined into `collect`, so 1st call IS pred
         if looks_like_visible_pred(first_in_collect) {
-            return Some(first_in_collect);
+            return Some((collect_call_rva, first_in_collect));
         }
         // Case B (Stable / Beta): `collect` calls `Filter::next` (maybe via tail jmp), which calls pred
         let filter_next_rva = find_first_jmp(pe, first_in_collect, 0x20).unwrap_or(first_in_collect);
         if let Some((_, pred)) = find_first_call(pe, filter_next_rva, 0x60) {
             if looks_like_visible_pred(pred) {
-                return Some(pred);
+                return Some((collect_call_rva, pred));
             }
         }
         None
@@ -615,10 +630,14 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
     let mut injected_section_id = 0x17u8;
     let mut staff_sec_ids: Vec<u8> = Vec::new();
     let mut lea1_rva = 0u32;
-    let mut lea2_rva = 0u32;
+    let mut header_anchor_rva = 0u32;
     let mut section_visible_pred_rva = 0u32;
+    let mut category_header_render_rva = 0u32;
     let mut other_cat_leas: Vec<u32> = Vec::new();
 
+    // Pass 1 (Classic 2-LEA layout — Beta / Stable / PTB):
+    // LLVM emits a second `LEA` of the category table 0x40..=0x260 bytes after `lea1`, right before
+    // `category_header_render`.
     for (cand_rva, cand_staff_idx, cand_sec_id, cand_sec_list) in &cat_candidates {
         let cat_leas: Vec<u32> = xrefs
             .iter()
@@ -628,20 +647,23 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
         for w in cat_leas.windows(2) {
             let diff = w[1].saturating_sub(w[0]);
             if (0x40..=0x260).contains(&diff) {
-                if let Some(pred_rva) = resolve_pred_from_lea1(w[0]) {
-                    category_table_rva = *cand_rva;
-                    staff_category_index = *cand_staff_idx;
-                    injected_section_id = *cand_sec_id;
-                    staff_sec_ids = cand_sec_list.clone();
-                    lea1_rva = w[0];
-                    lea2_rva = w[1];
-                    section_visible_pred_rva = pred_rva;
-                    other_cat_leas = cat_leas
-                        .iter()
-                        .copied()
-                        .filter(|&x| x != lea1_rva && x != lea2_rva)
-                        .collect();
-                    break;
+                if let Some((_, pred_rva)) = resolve_pred_from_lea1(w[0]) {
+                    if let Some((_, hdr_rva)) = find_first_call(pe, w[1] + 7, 0x40) {
+                        category_table_rva = *cand_rva;
+                        staff_category_index = *cand_staff_idx;
+                        injected_section_id = *cand_sec_id;
+                        staff_sec_ids = cand_sec_list.clone();
+                        lea1_rva = w[0];
+                        header_anchor_rva = w[1];
+                        section_visible_pred_rva = pred_rva;
+                        category_header_render_rva = hdr_rva;
+                        other_cat_leas = cat_leas
+                            .iter()
+                            .copied()
+                            .filter(|&x| x != w[0] && x != w[1])
+                            .collect();
+                        break;
+                    }
                 }
             }
         }
@@ -649,22 +671,59 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
             break;
         }
     }
-    if lea1_rva == 0 || section_visible_pred_rva == 0 {
-        return Err("Failed to locate host::sidebar::main LEA pair / section_visible_pred".into());
+
+    // Pass 2 (Hoisted 1-LEA layout — Canary 2.0.101917+):
+    // LLVM keeps the category table base in a callee-saved register (e.g. `r14`) across the loop
+    // body instead of re-emitting a second `LEA` before `category_header_render`. Locate `lea1`
+    // via `collect -> section_visible_pred`, then find `category_header_render` right after `collect`.
+    if lea1_rva == 0 {
+        for (cand_rva, cand_staff_idx, cand_sec_id, cand_sec_list) in &cat_candidates {
+            let cat_leas: Vec<u32> = xrefs
+                .iter()
+                .filter(|&&(_, t)| t == *cand_rva)
+                .map(|&(r, _)| r)
+                .collect();
+            for &lea1 in &cat_leas {
+                if let Some((collect_call_rva, pred_rva)) = resolve_pred_from_lea1(lea1) {
+                    if let Some(&(hdr_call_rva, hdr_rva)) =
+                        find_all_calls(pe, collect_call_rva + 5, 0x200)
+                            .iter()
+                            .find(|&&(_, dst)| looks_like_category_header_render(dst))
+                    {
+                        category_table_rva = *cand_rva;
+                        staff_category_index = *cand_staff_idx;
+                        injected_section_id = *cand_sec_id;
+                        staff_sec_ids = cand_sec_list.clone();
+                        lea1_rva = lea1;
+                        header_anchor_rva = hdr_call_rva;
+                        section_visible_pred_rva = pred_rva;
+                        category_header_render_rva = hdr_rva;
+                        other_cat_leas = cat_leas.iter().copied().filter(|&x| x != lea1).collect();
+                        break;
+                    }
+                }
+            }
+            if lea1_rva != 0 {
+                break;
+            }
+        }
+    }
+
+    if lea1_rva == 0 || section_visible_pred_rva == 0 || category_header_render_rva == 0 {
+        return Err(
+            "Failed to locate host::sidebar::main LEA / section_visible_pred / category_header_render"
+                .into(),
+        );
     }
 
     let (sidebar_main_rva, _) = pe
         .enclosing_function(lea1_rva)
         .ok_or_else(|| "Failed to resolve host::sidebar::main in .pdata".to_string())?;
 
-    // category_header_render
-    let (_, category_header_render_rva) = find_first_call(pe, lea2_rva + 7, 0x40)
-        .ok_or_else(|| "Failed to find category_header_render".to_string())?;
-
     // SettingsSection::title + SharedString::from (widened window for Phoenix 2.0 + follows E9 case jumps)
     let mut section_title_rva = 0u32;
     let mut shared_string_from_rva = 0u32;
-    for &(_, cand) in &find_all_calls(pe, lea2_rva + 0x80, 0x600) {
+    for &(_, cand) in &find_all_calls(pe, header_anchor_rva + 0x40, 0x680) {
         if let Some(fn_bytes) = pe.text_slice(cand, 0x38) {
             if let Some(pos) = find_jump_table_lea_rcx(fn_bytes) {
                 let disp = i32::from_le_bytes([
