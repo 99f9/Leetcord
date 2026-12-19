@@ -1,5 +1,7 @@
 //! Built-in native Leetcord plugins.
 
+pub mod better_screenshare;
+pub mod custom_dns;
 pub mod ext_loader;
 pub mod fake_mute_deafen;
 pub mod follow_user;
@@ -12,6 +14,7 @@ pub mod silent_call;
 pub mod silent_typing;
 pub mod stereo;
 pub mod stereo_dsp;
+pub mod stereo_screenshare;
 
 /// Fast wildcard AOB scanner (`None` = wildcard byte) using a 4-byte concrete anchor.
 pub fn scan_aob(haystack: &[u8], pattern: &[Option<u8>]) -> Vec<usize> {

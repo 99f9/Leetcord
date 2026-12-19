@@ -130,8 +130,10 @@ pub unsafe fn insn_len(p: *const u8) -> Option<usize> {
         | 0x63
         | 0x84..=0x8B
         | 0x8D => modrm_len(p, i),
-        // call/jmp rel32 (cannot safely copy raw without relocation)
-        0xE8 | 0xE9 => None,
+        // call rel32 (relocated cleanly via RIP-indirect call in trampoline)
+        0xE8 => Some(i + 4),
+        // jmp rel32 (cannot safely copy raw without relocation)
+        0xE9 => None,
         _ => None,
     }
 }
@@ -202,8 +204,15 @@ fn is_relocatable_rip_mov64(s: &[u8]) -> bool {
     s.len() == 7 && (s[0] == 0x48 || s[0] == 0x4C) && s[1] == 0x8B && (s[2] & 0xC7) == 0x05
 }
 
+fn is_relocatable_call_rel32(s: &[u8]) -> bool {
+    s.len() == 5 && s[0] == 0xE8
+}
+
 fn is_unrelocatable_rip_insn(s: &[u8]) -> bool {
-    if is_relocatable_rip_lea(s) || is_relocatable_rip_mov64(s) {
+    if is_relocatable_rip_lea(s)
+        || is_relocatable_rip_mov64(s)
+        || is_relocatable_call_rel32(s)
+    {
         return false;
     }
     // Skip legacy prefixes and optional REX to check for RIP-relative ModR/M (`mod=00, rm=101`)
@@ -277,6 +286,7 @@ pub unsafe fn install_hook(target: usize, detour: usize) -> Result<HookResult, S
     }
     let tp = tramp as *mut u8;
     let mut out = 0usize;
+    let mut data_tail = 128usize;
 
     for (off, len) in insns {
         let src = target_ptr.add(off);
@@ -323,6 +333,22 @@ pub unsafe fn install_hook(target: usize, detour: usize) -> Result<HookResult, S
                 *tp.add(out + 2) = (reg << 3) | reg;
                 out += 3;
             }
+        } else if is_relocatable_call_rel32(slice) {
+            // Relocate `E8 <rel32>` (e.g. `call __chkstk`) -> `FF 15 <disp32>` pointing to an
+            // embedded 8-byte absolute target slot at the tail of the trampoline (preserves all
+            // registers and flags identically).
+            if data_tail < out + 6 + 14 + 8 {
+                return Err(format!("trampoline overflow relocating call at 0x{:x}", target + off));
+            }
+            let rel = ptr::read_unaligned(src.add(1) as *const i32);
+            let abs_target = ((target + off + 5) as i64).wrapping_add(rel as i64) as u64;
+            data_tail -= 8;
+            ptr::write_unaligned(tp.add(data_tail) as *mut u64, abs_target);
+            let disp = (data_tail as i32) - ((out + 6) as i32);
+            *tp.add(out) = 0xFF;
+            *tp.add(out + 1) = 0x15;
+            ptr::write_unaligned(tp.add(out + 2) as *mut i32, disp);
+            out += 6;
         } else {
             if is_unrelocatable_rip_insn(slice) {
                 return Err(format!("unrelocatable RIP-relative instruction at 0x{:x}", target + off));
@@ -332,14 +358,17 @@ pub unsafe fn install_hook(target: usize, detour: usize) -> Result<HookResult, S
         }
     }
 
+    if out + 14 > data_tail {
+        return Err(format!("trampoline overflow at 0x{target:x}"));
+    }
+
     // Jump back to target + stolen
     let resume = (target + stolen) as u64;
     *tp.add(out) = 0xFF;
     *tp.add(out + 1) = 0x25;
     ptr::write_unaligned(tp.add(out + 2) as *mut u32, 0);
     ptr::write_unaligned(tp.add(out + 6) as *mut u64, resume);
-    out += 14;
-    FlushInstructionCache(GetCurrentProcess(), tramp, out);
+    FlushInstructionCache(GetCurrentProcess(), tramp, 128);
 
     // Patch target prologue with 14-byte jump to detour + NOP sled
     let mut old_prot = 0u32;

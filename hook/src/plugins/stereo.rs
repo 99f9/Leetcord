@@ -36,6 +36,7 @@ mod opus {
     pub const OPUS_SET_COMPLEXITY: i32 = 4010;
     pub const OPUS_SET_INBAND_FEC: i32 = 4012;
     pub const OPUS_SET_DTX: i32 = 4016;
+    pub const OPUS_SET_VBR_CONSTRAINT: i32 = 4020;
     pub const OPUS_SET_FORCE_CHANNELS: i32 = 4022;
     pub const OPUS_SET_SIGNAL: i32 = 4024;
     pub const OPUS_SET_LSB_DEPTH: i32 = 4036;
@@ -45,8 +46,8 @@ mod opus {
     pub const OPUS_BANDWIDTH_FULLBAND: usize = 1105;
     pub const OPUS_SIGNAL_MUSIC: usize = 3002;
     pub const MODE_CELT_ONLY: usize = 1002;
-    pub const FIXED_BITRATE_BPS: usize = 510_000;
-    pub const COMPLEXITY: usize = 10;
+    /// Complexity 8 cuts ~35-40% CPU time on the 20ms capture thread vs 10 while keeping fullband CELT quality.
+    pub const COMPLEXITY: usize = 8;
     pub const LSB_DEPTH: usize = 24;
 }
 
@@ -798,6 +799,8 @@ struct HotStereoCfg {
     mic_test_stereo: bool,
     voice_msg_stereo: bool,
     voice_msg_bitrate_kbps: u32,
+    /// `0` = Auto (follow Discord voice channel bitrate slider), or `64..=510`.
+    bitrate_kbps: u32,
 }
 
 impl HotStereoCfg {
@@ -814,6 +817,12 @@ impl HotStereoCfg {
         if cfg.stereo_voice_messages { b |= 1 << 8; }
         let vm_kbps = cfg.stereo_voice_message_bitrate_kbps.clamp(64, 510) as u64;
         b |= (vm_kbps & 0x3FF) << 16;
+        let mic_kbps = if cfg.stereo_bitrate_kbps == 0 {
+            0u64
+        } else {
+            cfg.stereo_bitrate_kbps.clamp(64, 510) as u64
+        };
+        b |= (mic_kbps & 0x3FF) << 26;
         b
     }
 
@@ -821,7 +830,8 @@ impl HotStereoCfg {
     fn load() -> Self {
         let b = HOT_STEREO_CFG.load(Ordering::Relaxed);
         let locked = crate::is_critical_update_locked();
-        let raw_kbps = ((b >> 16) & 0x3FF) as u32;
+        let raw_vm_kbps = ((b >> 16) & 0x3FF) as u32;
+        let raw_mic_kbps = ((b >> 26) & 0x3FF) as u32;
         Self {
             enabled: ((b & (1 << 0)) != 0) && !locked,
             cbr: (b & (1 << 1)) != 0,
@@ -832,7 +842,12 @@ impl HotStereoCfg {
             apm_guard: (b & (1 << 6)) != 0,
             mic_test_stereo: ((b & (1 << 7)) != 0) && !locked,
             voice_msg_stereo: ((b & (1 << 8)) != 0) && !locked,
-            voice_msg_bitrate_kbps: if raw_kbps >= 64 { raw_kbps } else { 128 },
+            voice_msg_bitrate_kbps: if raw_vm_kbps >= 64 { raw_vm_kbps } else { 128 },
+            bitrate_kbps: if raw_mic_kbps == 0 {
+                0
+            } else {
+                raw_mic_kbps.clamp(64, 510)
+            },
         }
     }
 
@@ -845,6 +860,17 @@ impl HotStereoCfg {
     fn voice_msg_bitrate_bps(self) -> usize {
         (self.voice_msg_bitrate_kbps.clamp(64, 510) as usize) * 1000
     }
+
+    #[inline]
+    fn effective_mic_bitrate_bps(self) -> usize {
+        if !self.enabled || self.bitrate_kbps == 0 {
+            LAST_DISCORD_BITRATE_BPS
+                .load(Ordering::Acquire)
+                .clamp(6_000, 512_000)
+        } else {
+            (self.bitrate_kbps.clamp(64, 510) as usize) * 1000
+        }
+    }
 }
 
 static HOOKS_ACTIVE: AtomicU32 = AtomicU32::new(0);
@@ -855,7 +881,10 @@ static CAPTURE_CH_OFF: AtomicU32 = AtomicU32::new(0x74c);
 
 static CONFIG_GEN: AtomicU64 = AtomicU64::new(1);
 static LAST_APPLIED_GEN: AtomicU64 = AtomicU64::new(0);
-static HOT_STEREO_CFG: AtomicU64 = AtomicU64::new(0x7F);
+static HOT_STEREO_CFG: AtomicU64 = AtomicU64::new(0x7F | (128u64 << 16) | (320u64 << 26));
+static LAST_DISCORD_BITRATE_BPS: AtomicUsize = AtomicUsize::new(64_000);
+static LOGGED_FIRST_FRAME_ENC: AtomicUsize = AtomicUsize::new(0);
+static ENCODE_ERR_LOGGED: AtomicU32 = AtomicU32::new(0);
 
 struct TlsStereoScratch {
     lb_ready: bool,
@@ -934,6 +963,7 @@ pub struct StereoSnapshot {
     pub tap_downmixed: u64,
     pub stereo_mic_test_frames: u64,
     pub stereo_voicemsg_frames: u64,
+    pub discord_bitrate_kbps: u32,
 }
 
 pub fn status_snapshot() -> StereoSnapshot {
@@ -957,6 +987,7 @@ pub fn status_snapshot() -> StereoSnapshot {
         tap_downmixed: TAP_DOWNMIX_COUNT.load(Ordering::Relaxed),
         stereo_mic_test_frames: STEREO_MIC_TEST_FRAMES.load(Ordering::Relaxed),
         stereo_voicemsg_frames: STEREO_VOICEMSG_FRAMES.load(Ordering::Relaxed),
+        discord_bitrate_kbps: (LAST_DISCORD_BITRATE_BPS.load(Ordering::Relaxed) / 1000) as u32,
     }
 }
 
@@ -1023,9 +1054,18 @@ pub fn notify_config_changed(cfg: &LeetcordConfig) {
     HotDspConfig::store_from(cfg);
     GAIN_MULT_BITS.store(db_to_linear(cfg.stereo_gain_db).to_bits(), Ordering::Release);
     CONFIG_GEN.fetch_add(1, Ordering::Release);
+    let br_str = if cfg.stereo_bitrate_kbps == 0 {
+        format!(
+            "auto({}k)",
+            LAST_DISCORD_BITRATE_BPS.load(Ordering::Relaxed) / 1000
+        )
+    } else {
+        format!("{}k", cfg.stereo_bitrate_kbps)
+    };
     crate::log_line(&format!(
-        "[stereo] config updated: enabled={} bitrate=510k gain={:+}dB w={}% bal={} haas={}ms eq={}/{}/{} gate={}dB hpf={} comp={} hard={}",
+        "[stereo] config updated: enabled={} bitrate={br_str} cbr={} gain={:+}dB w={}% bal={} haas={}ms eq={}/{}/{} gate={}dB hpf={} comp={} hard={}",
         cfg.stereo_enabled,
+        cfg.stereo_cbr,
         cfg.stereo_gain_db,
         cfg.stereo_width,
         cfg.stereo_balance,
@@ -1121,15 +1161,14 @@ unsafe fn apply_opus_ctls(ctl: FnOpusEncoderCtl, st: *mut c_void, cfg: &HotStere
     let force_ch = if cfg.enabled { 2 } else { opus::OPUS_AUTO };
     let r_ch = ctl(st, opus::OPUS_SET_FORCE_CHANNELS, force_ch, 0);
 
-    let br = if cfg.enabled {
-        opus::FIXED_BITRATE_BPS
-    } else {
-        64_000
-    };
+    let br = cfg.effective_mic_bitrate_bps();
     let r_br = ctl(st, opus::OPUS_SET_BITRATE, br, 0);
 
     let vbr = if cfg.enabled && cfg.cbr { 0 } else { 1 };
     let r_vbr = ctl(st, opus::OPUS_SET_VBR, vbr, 0);
+    // In VBR mode, enforce Constrained VBR (CVBR) to prevent wild bitrate drops and jitter buffer spikes.
+    let cvbr = if vbr == 1 { 1 } else { 0 };
+    let r_cvbr = ctl(st, opus::OPUS_SET_VBR_CONSTRAINT, cvbr, 0);
 
     let mode = if cfg.enabled && cfg.celt {
         opus::MODE_CELT_ONLY
@@ -1160,15 +1199,18 @@ unsafe fn apply_opus_ctls(ctl: FnOpusEncoderCtl, st: *mut c_void, cfg: &HotStere
     let r_lsb = ctl(st, opus::OPUS_SET_LSB_DEPTH, opus::LSB_DEPTH, 0);
 
     let fec = if cfg.enabled && cfg.celt { 0 } else { 1 };
-    let _ = ctl(st, opus::OPUS_SET_INBAND_FEC, fec, 0);
+    let r_fec = ctl(st, opus::OPUS_SET_INBAND_FEC, fec, 0);
 
     format!(
-        "ch={}({r_ch}) br={br}({r_br}) cbr={}({r_vbr}) celt={}({r_mode}) music={}({r_sig}) fb={}({r_bw1},{r_bw2}) dtx={dtx}({r_dtx}) c=10({r_comp}) lsb=24({r_lsb})",
+        "ch={}({r_ch}) br={br}{}({r_br}) cbr={}({r_vbr}) cvbr={cvbr}({r_cvbr}) celt={}({r_mode}) music={}({r_sig}) fb={}({r_bw1},{r_bw2}) dtx={dtx}({r_dtx}) fec={fec}({r_fec}) c={}({r_comp}) lsb={}({r_lsb})",
         if cfg.enabled { "2" } else { "auto" },
+        if cfg.enabled && cfg.bitrate_kbps == 0 { "[auto]" } else { "" },
         if vbr == 0 { 1 } else { 0 },
         if mode == opus::MODE_CELT_ONLY { 1 } else { 0 },
         if sig == opus::OPUS_SIGNAL_MUSIC { 1 } else { 0 },
         if bw == opus::OPUS_BANDWIDTH_FULLBAND { 1 } else { 0 },
+        opus::COMPLEXITY,
+        opus::LSB_DEPTH,
     )
 }
 
@@ -1212,11 +1254,9 @@ unsafe extern "C" fn detour_opus_encoder_new(
         .is_ok();
     let native_stereo = stereo_enum == 1 && !consumed_forced_mic;
     let effective = if hot.enabled { 1 } else { stereo_enum };
-    if effective != stereo_enum {
-        crate::log_line(&format!(
-            "[stereo] OpusEncoder::new: pt={pt} stereo_enum {stereo_enum} -> {effective}"
-        ));
-    }
+    crate::log_line(&format!(
+        "[stereo] OpusEncoder::new: pt={pt} stereo_enum={stereo_enum}->{effective} forced_mic={consumed_forced_mic} native_stereo={native_stereo}"
+    ));
     IN_VOICE_OPUS_ENCODER_NEW.with(|c| c.set(true));
     IN_NATIVE_STEREO_ENCODER_NEW.with(|c| c.set(native_stereo));
     let orig: FnOpusEncoderNew =
@@ -1236,22 +1276,32 @@ unsafe extern "C" fn detour_opus_encoder_create(
     let hot = HotStereoCfg::load();
     let is_screenshare_native = IN_NATIVE_STEREO_ENCODER_NEW.with(|c| c.get());
     let is_voicemsg_new = IN_VOICEMSG_ENCODER_NEW.with(|c| c.get());
+
+    let (eff_ch, eff_app) = if is_screenshare_native && !is_voicemsg_new {
+        crate::plugins::stereo_screenshare::on_before_golive_create(fs, channels, application)
+    } else {
+        (channels, application)
+    };
+
     let orig: FnOpusEncoderCreate =
         std::mem::transmute(ORIG_OPUS_ENCODER_CREATE.load(Ordering::Acquire));
-    let st = orig(fs, channels, application, error);
+    let st = orig(fs, eff_ch, eff_app, error);
 
-    if !st.is_null() && channels == 2 && fs == 48_000 {
-        if is_voicemsg_new || is_screenshare_native {
-            // Leave voice messages (tracked separately) and native stereo encoders untouched by mic DSP.
+    if !st.is_null() && eff_ch == 2 && fs == 48_000 {
+        let ctl_addr = ORIG_OPUS_ENCODER_CTL.load(Ordering::Acquire);
+        if is_voicemsg_new {
+            // Tracked separately by raw_opus_encoder_new for Voice Messages.
+        } else if is_screenshare_native {
+            crate::plugins::stereo_screenshare::on_after_golive_create(st, fs, ctl_addr);
+            crate::plugins::better_screenshare::on_after_golive_audio_create(st, fs, ctl_addr);
         } else if hot.enabled {
             track_stereo_encoder(st);
             LAST_APPLIED_GEN.store(CONFIG_GEN.load(Ordering::Acquire), Ordering::Release);
-            let ctl_addr = ORIG_OPUS_ENCODER_CTL.load(Ordering::Acquire);
             if ctl_addr != 0 {
                 let ctl: FnOpusEncoderCtl = std::mem::transmute(ctl_addr);
                 let applied = apply_opus_ctls(ctl, st, &hot);
                 crate::log_line(&format!(
-                    "[stereo] opus_encoder_create (mic): st={st:?} fs={fs} ch={channels} -> {applied}"
+                    "[stereo] opus_encoder_create (mic): st={st:?} fs={fs} ch={eff_ch} -> {applied}"
                 ));
             }
         }
@@ -1286,21 +1336,35 @@ unsafe extern "C" fn detour_opus_encoder_ctl(
         return orig(st, request, arg1, arg2);
     }
 
-    if hot.enabled && is_tracked_stereo_encoder(st) {
-        match request {
-            opus::OPUS_SET_BITRATE => arg1 = opus::FIXED_BITRATE_BPS,
-            opus::OPUS_SET_VBR if hot.cbr => arg1 = 0,
-            opus::OPUS_SET_DTX if hot.disable_dtx => arg1 = 0,
-            opus::OPUS_SET_FORCE_CHANNELS => arg1 = 2,
-            opus::OPUS_SET_FORCE_MODE if hot.celt => arg1 = opus::MODE_CELT_ONLY,
-            opus::OPUS_SET_SIGNAL if hot.music => arg1 = opus::OPUS_SIGNAL_MUSIC,
-            opus::OPUS_SET_MAX_BANDWIDTH | opus::OPUS_SET_BANDWIDTH if hot.fullband => {
-                arg1 = opus::OPUS_BANDWIDTH_FULLBAND;
-            }
-            opus::OPUS_SET_COMPLEXITY => arg1 = opus::COMPLEXITY,
-            opus::OPUS_SET_LSB_DEPTH => arg1 = opus::LSB_DEPTH,
-            _ => {}
+    if is_tracked_stereo_encoder(st) {
+        if request == opus::OPUS_SET_BITRATE && (6_000..=512_000).contains(&arg1) {
+            LAST_DISCORD_BITRATE_BPS.store(arg1, Ordering::Release);
         }
+        if hot.enabled {
+            match request {
+                opus::OPUS_SET_BITRATE if hot.bitrate_kbps > 0 => {
+                    arg1 = (hot.bitrate_kbps.clamp(64, 510) as usize) * 1000;
+                }
+                opus::OPUS_SET_VBR if hot.cbr => arg1 = 0,
+                opus::OPUS_SET_VBR_CONSTRAINT => arg1 = if hot.cbr { 0 } else { 1 },
+                opus::OPUS_SET_DTX if hot.disable_dtx => arg1 = 0,
+                opus::OPUS_SET_FORCE_CHANNELS => arg1 = 2,
+                opus::OPUS_SET_FORCE_MODE if hot.celt => arg1 = opus::MODE_CELT_ONLY,
+                opus::OPUS_SET_SIGNAL if hot.music => arg1 = opus::OPUS_SIGNAL_MUSIC,
+                opus::OPUS_SET_MAX_BANDWIDTH | opus::OPUS_SET_BANDWIDTH if hot.fullband => {
+                    arg1 = opus::OPUS_BANDWIDTH_FULLBAND;
+                }
+                opus::OPUS_SET_COMPLEXITY => arg1 = opus::COMPLEXITY,
+                opus::OPUS_SET_LSB_DEPTH => arg1 = opus::LSB_DEPTH,
+                opus::OPUS_SET_INBAND_FEC => arg1 = if hot.celt { 0 } else { 1 },
+                _ => {}
+            }
+        }
+    } else if let Some(overridden) =
+        crate::plugins::stereo_screenshare::filter_opus_ctl(st, request, arg1)
+            .or_else(|| crate::plugins::better_screenshare::filter_opus_ctl(st, request, arg1))
+    {
+        arg1 = overridden;
     }
 
     orig(st, request, arg1, arg2)
@@ -1535,7 +1599,41 @@ unsafe extern "C" fn detour_opus_encode_float(
         }
     }
 
+    if !tracked {
+        let ctl_addr = ORIG_OPUS_ENCODER_CTL.load(Ordering::Acquire);
+        if let Some(tone_pcm) = crate::plugins::stereo_screenshare::on_opus_encode_float(
+            st,
+            pcm,
+            frame_size,
+            ctl_addr,
+            &mut boosted_buf,
+        ) {
+            effective_pcm = tone_pcm;
+        }
+        crate::plugins::better_screenshare::maybe_sync_golive_audio_bitrate(st, ctl_addr);
+    }
+
     let nbytes = orig(st, effective_pcm, frame_size, data, max_data_bytes);
+
+    if !tracked {
+        crate::plugins::stereo_screenshare::on_opus_encode_done(st, nbytes);
+    }
+
+    if tracked {
+        let st_addr = st as usize;
+        if LOGGED_FIRST_FRAME_ENC.swap(st_addr, Ordering::AcqRel) != st_addr {
+            crate::log_line(&format!(
+                "[stereo] first mic frame: st={st:?} frame_size={frame_size} max_data_bytes={max_data_bytes} nbytes={nbytes} target_br={}k",
+                hot.effective_mic_bitrate_bps() / 1000
+            ));
+        }
+        if nbytes < 0 && ENCODE_ERR_LOGGED.fetch_add(1, Ordering::Relaxed) < 8 {
+            crate::log_line(&format!(
+                "[stereo] WARN: opus_encode_float returned {nbytes} (frame_size={frame_size} max_data_bytes={max_data_bytes} target_br={}k)",
+                hot.effective_mic_bitrate_bps() / 1000
+            ));
+        }
+    }
 
     if tracked && nbytes > 0 {
         let now = GetTickCount64();
@@ -2027,6 +2125,7 @@ pub unsafe fn init(exe_base: usize, exe_pe: &PeView, cfg: &LeetcordConfig) {
 unsafe fn install_on_module(mod_name: &str, base: usize, pe: &PeView, cfg: &LeetcordConfig) {
     let res = resolve_hooks(pe);
     install_resolved(mod_name, base, res, cfg);
+    crate::plugins::better_screenshare::install_on_media_core(mod_name, base, pe, cfg);
 }
 
 unsafe fn install_resolved(mod_name: &str, base: usize, res: ResolvedStereo, cfg: &LeetcordConfig) {
@@ -2183,14 +2282,20 @@ unsafe fn install_resolved(mod_name: &str, base: usize, res: ResolvedStereo, cfg
     }
 
     HOOKS_ACTIVE.store(installed, Ordering::Release);
+    let mic_br = if cfg.stereo_bitrate_kbps == 0 {
+        "auto".to_string()
+    } else {
+        format!("{}k", cfg.stereo_bitrate_kbps)
+    };
     crate::log_line(&format!(
-        "[stereo] Ready in {mod_name}: {installed}/{expected_total} hooks active (capture_fmt=+0x{:x}/+0x{:x}, tap_ch=+0x{:x}/+0x{:x}, ogg_ch=+0x{:x}, enabled={}, mic_test_stereo={}, voicemsg_stereo={}@{}k, gain={:+}dB).",
+        "[stereo] Ready in {mod_name}: {installed}/{expected_total} hooks active (capture_fmt=+0x{:x}/+0x{:x}, tap_ch=+0x{:x}/+0x{:x}, ogg_ch=+0x{:x}, enabled={}, br={mic_br}, cbr={}, mic_test_stereo={}, voicemsg_stereo={}@{}k, gain={:+}dB).",
         res.capture_sr_off,
         res.capture_ch_off,
         res.tap_ch_off,
         res.tap_consumer_ch_off,
         res.ogg_header_ch_off,
         cfg.stereo_enabled,
+        cfg.stereo_cbr,
         cfg.stereo_mic_test,
         cfg.stereo_voice_messages,
         cfg.stereo_voice_message_bitrate_kbps,

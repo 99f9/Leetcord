@@ -188,6 +188,160 @@ impl SpoofPlatform {
     }
 }
 
+/// DNS provider preset for the Custom DNS plugin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DnsProvider {
+    DnsSb,
+    Quad9,
+    Mullvad,
+    Cloudflare,
+    Google,
+    Custom,
+}
+
+impl DnsProvider {
+    pub const ALL: [DnsProvider; 6] = [
+        DnsProvider::DnsSb,
+        DnsProvider::Quad9,
+        DnsProvider::Mullvad,
+        DnsProvider::Cloudflare,
+        DnsProvider::Google,
+        DnsProvider::Custom,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DnsSb => "dns_sb",
+            Self::Quad9 => "quad9",
+            Self::Mullvad => "mullvad",
+            Self::Cloudflare => "cloudflare",
+            Self::Google => "google",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DnsSb => "DNS.SB",
+            Self::Quad9 => "Quad9",
+            Self::Mullvad => "Mullvad",
+            Self::Cloudflare => "Cloudflare",
+            Self::Google => "Google",
+            Self::Custom => "Custom",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "quad9" => Self::Quad9,
+            "mullvad" => Self::Mullvad,
+            "cloudflare" | "cf" => Self::Cloudflare,
+            "google" => Self::Google,
+            "custom" => Self::Custom,
+            _ => Self::DnsSb,
+        }
+    }
+
+    pub fn preset_v4(self) -> &'static [&'static str] {
+        match self {
+            Self::DnsSb => &["185.222.222.222", "45.11.45.11"],
+            Self::Quad9 => &["9.9.9.9", "149.112.112.112"],
+            Self::Mullvad => &["194.242.2.2", "194.242.2.3"],
+            Self::Cloudflare => &["1.1.1.1", "1.0.0.1"],
+            Self::Google => &["8.8.8.8", "8.8.4.4"],
+            Self::Custom => &[],
+        }
+    }
+
+    pub fn preset_v6(self) -> &'static [&'static str] {
+        match self {
+            Self::DnsSb => &["2a09::", "2a11::"],
+            Self::Quad9 => &["2620:fe::fe", "2620:fe::9"],
+            Self::Mullvad => &["2a07:e340::2", "2a07:e340::3"],
+            Self::Cloudflare => &["2606:4700:4700::1111", "2606:4700:4700::1001"],
+            Self::Google => &["2001:4860:4860::8888", "2001:4860:4860::8844"],
+            Self::Custom => &[],
+        }
+    }
+
+    pub fn doh_url(self) -> Option<&'static str> {
+        match self {
+            Self::DnsSb => Some("https://doh.dns.sb/dns-query"),
+            Self::Quad9 => Some("https://dns.quad9.net/dns-query"),
+            Self::Mullvad => Some("https://dns.mullvad.net/dns-query"),
+            Self::Cloudflare => Some("https://1.1.1.1/dns-query"),
+            Self::Google => Some("https://8.8.8.8/dns-query"),
+            Self::Custom => None,
+        }
+    }
+}
+
+/// Target video codec preference for Better Screenshare.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoCodec {
+    Auto = 0,
+    H264 = 1,
+    H265 = 2,
+    Av1 = 3,
+    Vp8 = 4,
+    Vp9 = 5,
+}
+
+impl VideoCodec {
+    pub const ALL: [Self; 6] = [
+        Self::Auto,
+        Self::H264,
+        Self::H265,
+        Self::Av1,
+        Self::Vp8,
+        Self::Vp9,
+    ];
+
+    pub fn from_u32(v: u32) -> Self {
+        match v {
+            1 => Self::H264,
+            2 => Self::H265,
+            3 => Self::Av1,
+            4 => Self::Vp8,
+            5 => Self::Vp9,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::H264 => "h264",
+            Self::H265 => "h265",
+            Self::Av1 => "av1",
+            Self::Vp8 => "vp8",
+            Self::Vp9 => "vp9",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::H264 => "H264",
+            Self::H265 => "H265",
+            Self::Av1 => "AV1",
+            Self::Vp8 => "VP8",
+            Self::Vp9 => "VP9",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "h264" | "avc" => Self::H264,
+            "h265" | "hevc" => Self::H265,
+            "av1" | "av1x" => Self::Av1,
+            "vp8" => Self::Vp8,
+            "vp9" => Self::Vp9,
+            _ => Self::Auto,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LeetcordConfig {
     // Control Plane UI & Updater
@@ -203,6 +357,9 @@ pub struct LeetcordConfig {
 
     // Phoenix Stereo plugin + DSP suite
     pub stereo_enabled: bool,
+    /// Target Opus bitrate (kbps) for voice calls: `0` = Auto (follow Discord channel slider),
+    /// otherwise manual `64..=510` (default `320`).
+    pub stereo_bitrate_kbps: u32,
     pub stereo_gain_db: i16,
     pub stereo_cbr: bool,
     pub stereo_celt: bool,
@@ -289,6 +446,54 @@ pub struct LeetcordConfig {
     pub proxy_url: String,
     pub proxy_bypass_local: bool,
 
+    // Built-in Plugin: Custom DNS
+    pub custom_dns_enabled: bool,
+    pub custom_dns_provider: DnsProvider,
+    pub custom_dns_v4_primary: String,
+    pub custom_dns_v4_secondary: String,
+    pub custom_dns_v6_primary: String,
+    pub custom_dns_v6_secondary: String,
+    pub custom_dns_fallback_system: bool,
+    pub custom_dns_cache_minutes: u32,
+
+    // Built-in Plugin: Stereo Screenshare Audio
+    pub ss_stereo_enabled: bool,
+    /// `0` = Native (leave Discord's bitrate untouched), otherwise target kbps (`64..=510`).
+    pub ss_stereo_bitrate_kbps: u32,
+    pub ss_stereo_cbr: bool,
+    pub ss_stereo_celt: bool,
+    pub ss_stereo_music: bool,
+    pub ss_stereo_fullband: bool,
+    pub ss_stereo_disable_dtx: bool,
+    pub ss_stereo_disable_fec: bool,
+    /// Soft-limited stream gain trim (`-6..=12` dB, default `0`).
+    pub ss_stereo_gain_db: i8,
+    /// Mid/Side stereo width percentage (`50..=150`, default `100`).
+    pub ss_stereo_width: u16,
+
+    // Built-in Plugin: Better Screenshare [DEV LAB]
+    pub bs_enabled: bool,
+    pub bs_res_enabled: bool,
+    pub bs_width: u32,
+    pub bs_height: u32,
+    pub bs_fps_enabled: bool,
+    pub bs_fps: u32,
+    pub bs_vbitrate_enabled: bool,
+    pub bs_vbitrate_kbps: u32,
+    /// Audio bitrate override (automatically disabled when `ss_stereo_enabled == true`).
+    pub bs_abitrate_enabled: bool,
+    pub bs_abitrate_kbps: u32,
+    pub bs_keyframe_enabled: bool,
+    pub bs_keyframe_ms: u32,
+    pub bs_codec: VideoCodec,
+    pub bs_hdr_enabled: bool,
+    pub bs_audio_src_enabled: bool,
+    pub bs_audio_src_pid: u32,
+    pub bs_audio_loopback: bool,
+    /// Dev Lab bitmask of active interception methods (`M1..M7`).
+    pub bs_dev_methods_mask: u32,
+    pub bs_dev_verbose_log: bool,
+
     // External Native DLL Plugins (`plugins/*.dll`)
     pub external_plugins_enabled: bool,
 }
@@ -305,6 +510,7 @@ impl Default for LeetcordConfig {
             backup_include_msglog: true,
 
             stereo_enabled: true,
+            stereo_bitrate_kbps: 320,
             stereo_gain_db: 0,
             stereo_cbr: true,
             stereo_celt: true,
@@ -378,6 +584,46 @@ impl Default for LeetcordConfig {
             proxy_url: String::new(),
             proxy_bypass_local: true,
 
+            custom_dns_enabled: false,
+            custom_dns_provider: DnsProvider::DnsSb,
+            custom_dns_v4_primary: String::new(),
+            custom_dns_v4_secondary: String::new(),
+            custom_dns_v6_primary: String::new(),
+            custom_dns_v6_secondary: String::new(),
+            custom_dns_fallback_system: true,
+            custom_dns_cache_minutes: 15,
+
+            ss_stereo_enabled: true,
+            ss_stereo_bitrate_kbps: 320,
+            ss_stereo_cbr: true,
+            ss_stereo_celt: true,
+            ss_stereo_music: true,
+            ss_stereo_fullband: true,
+            ss_stereo_disable_dtx: true,
+            ss_stereo_disable_fec: false,
+            ss_stereo_gain_db: 0,
+            ss_stereo_width: 100,
+
+            bs_enabled: false,
+            bs_res_enabled: true,
+            bs_width: 1920,
+            bs_height: 1080,
+            bs_fps_enabled: true,
+            bs_fps: 60,
+            bs_vbitrate_enabled: true,
+            bs_vbitrate_kbps: 10_000,
+            bs_abitrate_enabled: false,
+            bs_abitrate_kbps: 192,
+            bs_keyframe_enabled: false,
+            bs_keyframe_ms: 2000,
+            bs_codec: VideoCodec::Auto,
+            bs_hdr_enabled: false,
+            bs_audio_src_enabled: false,
+            bs_audio_src_pid: 0,
+            bs_audio_loopback: true,
+            bs_dev_methods_mask: 0x7F,
+            bs_dev_verbose_log: true,
+
             external_plugins_enabled: true,
         }
     }
@@ -396,6 +642,7 @@ impl LeetcordConfig {
              check_updates_on_start={}\n\
              backup_include_msglog={}\n\
              stereo_enabled={}\n\
+             stereo_bitrate_kbps={}\n\
              stereo_gain_db={}\n\
              stereo_cbr={}\n\
              stereo_celt={}\n\
@@ -460,6 +707,43 @@ impl LeetcordConfig {
              proxy_enabled={}\n\
              proxy_url={}\n\
              proxy_bypass_local={}\n\
+             custom_dns_enabled={}\n\
+             custom_dns_provider={}\n\
+             custom_dns_v4_primary={}\n\
+             custom_dns_v4_secondary={}\n\
+             custom_dns_v6_primary={}\n\
+             custom_dns_v6_secondary={}\n\
+             custom_dns_fallback_system={}\n\
+             custom_dns_cache_minutes={}\n\
+             ss_stereo_enabled={}\n\
+             ss_stereo_bitrate_kbps={}\n\
+             ss_stereo_cbr={}\n\
+             ss_stereo_celt={}\n\
+             ss_stereo_music={}\n\
+             ss_stereo_fullband={}\n\
+             ss_stereo_disable_dtx={}\n\
+             ss_stereo_disable_fec={}\n\
+             ss_stereo_gain_db={}\n\
+             ss_stereo_width={}\n\
+             bs_enabled={}\n\
+             bs_res_enabled={}\n\
+             bs_width={}\n\
+             bs_height={}\n\
+             bs_fps_enabled={}\n\
+             bs_fps={}\n\
+             bs_vbitrate_enabled={}\n\
+             bs_vbitrate_kbps={}\n\
+             bs_abitrate_enabled={}\n\
+             bs_abitrate_kbps={}\n\
+             bs_keyframe_enabled={}\n\
+             bs_keyframe_ms={}\n\
+             bs_codec={}\n\
+             bs_hdr_enabled={}\n\
+             bs_audio_src_enabled={}\n\
+             bs_audio_src_pid={}\n\
+             bs_audio_loopback={}\n\
+             bs_dev_methods_mask={}\n\
+             bs_dev_verbose_log={}\n\
              external_plugins_enabled={}\n",
             self.ui_theme.as_str(),
             self.ui_compact,
@@ -469,6 +753,11 @@ impl LeetcordConfig {
             self.check_updates_on_start,
             self.backup_include_msglog,
             self.stereo_enabled,
+            if self.stereo_bitrate_kbps == 0 {
+                0
+            } else {
+                self.stereo_bitrate_kbps.clamp(64, 510)
+            },
             self.stereo_gain_db.clamp(MIN_GAIN_DB, MAX_GAIN_DB),
             self.stereo_cbr,
             self.stereo_celt,
@@ -533,11 +822,53 @@ impl LeetcordConfig {
             self.proxy_enabled,
             clean(&self.proxy_url),
             self.proxy_bypass_local,
+            self.custom_dns_enabled,
+            self.custom_dns_provider.as_str(),
+            clean(&self.custom_dns_v4_primary),
+            clean(&self.custom_dns_v4_secondary),
+            clean(&self.custom_dns_v6_primary),
+            clean(&self.custom_dns_v6_secondary),
+            self.custom_dns_fallback_system,
+            self.custom_dns_cache_minutes.clamp(1, 120),
+            self.ss_stereo_enabled,
+            if self.ss_stereo_bitrate_kbps == 0 {
+                0
+            } else {
+                self.ss_stereo_bitrate_kbps.clamp(64, 510)
+            },
+            self.ss_stereo_cbr,
+            self.ss_stereo_celt,
+            self.ss_stereo_music,
+            self.ss_stereo_fullband,
+            self.ss_stereo_disable_dtx,
+            self.ss_stereo_disable_fec,
+            self.ss_stereo_gain_db.clamp(-6, 12),
+            self.ss_stereo_width.clamp(50, 150),
+            self.bs_enabled,
+            self.bs_res_enabled,
+            self.bs_width.clamp(320, 7680),
+            self.bs_height.clamp(180, 4320),
+            self.bs_fps_enabled,
+            self.bs_fps.clamp(15, 240),
+            self.bs_vbitrate_enabled,
+            self.bs_vbitrate_kbps.clamp(500, 30_000),
+            self.bs_abitrate_enabled,
+            self.bs_abitrate_kbps.clamp(64, 510),
+            self.bs_keyframe_enabled,
+            self.bs_keyframe_ms.min(30_000),
+            self.bs_codec.as_str(),
+            self.bs_hdr_enabled,
+            self.bs_audio_src_enabled,
+            self.bs_audio_src_pid,
+            self.bs_audio_loopback,
+            self.bs_dev_methods_mask & 0x7F,
+            self.bs_dev_verbose_log,
             self.external_plugins_enabled,
         )
     }
 
     pub fn from_ini(text: &str) -> Self {
+        let text = text.trim_start_matches('\u{feff}');
         let mut cfg = Self::default();
         for raw_line in text.lines() {
             let line = raw_line.trim();
@@ -563,6 +894,11 @@ impl LeetcordConfig {
                     "backup_include_msglog" => cfg.backup_include_msglog = as_bool,
 
                     "stereo_enabled" => cfg.stereo_enabled = as_bool,
+                    "stereo_bitrate_kbps" => {
+                        if let Ok(n) = val.parse::<u32>() {
+                            cfg.stereo_bitrate_kbps = if n == 0 { 0 } else { n.clamp(64, 510) };
+                        }
+                    }
                     "stereo_gain_db" => {
                         if let Ok(n) = val.parse::<i16>() {
                             cfg.stereo_gain_db = n.clamp(MIN_GAIN_DB, MAX_GAIN_DB);
@@ -686,6 +1022,94 @@ impl LeetcordConfig {
                     "proxy_url" => cfg.proxy_url = val.to_string(),
                     "proxy_bypass_local" => cfg.proxy_bypass_local = as_bool,
 
+                    "custom_dns_enabled" => cfg.custom_dns_enabled = as_bool,
+                    "custom_dns_provider" => cfg.custom_dns_provider = DnsProvider::from_str(val),
+                    "custom_dns_v4_primary" => cfg.custom_dns_v4_primary = val.to_string(),
+                    "custom_dns_v4_secondary" => cfg.custom_dns_v4_secondary = val.to_string(),
+                    "custom_dns_v6_primary" => cfg.custom_dns_v6_primary = val.to_string(),
+                    "custom_dns_v6_secondary" => cfg.custom_dns_v6_secondary = val.to_string(),
+                    "custom_dns_fallback_system" => cfg.custom_dns_fallback_system = as_bool,
+                    "custom_dns_cache_minutes" => {
+                        if let Ok(n) = val.parse::<u32>() {
+                            cfg.custom_dns_cache_minutes = n.clamp(1, 120);
+                        }
+                    }
+
+                    "ss_stereo_enabled" => cfg.ss_stereo_enabled = as_bool,
+                    "ss_stereo_bitrate_kbps" => {
+                        if let Ok(n) = val.parse::<u32>() {
+                            cfg.ss_stereo_bitrate_kbps = if n == 0 { 0 } else { n.clamp(64, 510) };
+                        }
+                    }
+                    "ss_stereo_cbr" => cfg.ss_stereo_cbr = as_bool,
+                    "ss_stereo_celt" => cfg.ss_stereo_celt = as_bool,
+                    "ss_stereo_music" => cfg.ss_stereo_music = as_bool,
+                    "ss_stereo_fullband" => cfg.ss_stereo_fullband = as_bool,
+                    "ss_stereo_disable_dtx" => cfg.ss_stereo_disable_dtx = as_bool,
+                    "ss_stereo_disable_fec" => cfg.ss_stereo_disable_fec = as_bool,
+                    "ss_stereo_gain_db" => {
+                        if let Ok(n) = val.parse::<i8>() {
+                            cfg.ss_stereo_gain_db = n.clamp(-6, 12);
+                        }
+                    }
+                    "ss_stereo_width" => {
+                        if let Ok(n) = val.parse::<u16>() {
+                            cfg.ss_stereo_width = n.clamp(50, 150);
+                        }
+                    }
+
+                    "bs_enabled" => cfg.bs_enabled = as_bool,
+                    "bs_res_enabled" => cfg.bs_res_enabled = as_bool,
+                    "bs_width" => {
+                        if let Ok(n) = val.parse::<u32>() {
+                            cfg.bs_width = n.clamp(320, 7680);
+                        }
+                    }
+                    "bs_height" => {
+                        if let Ok(n) = val.parse::<u32>() {
+                            cfg.bs_height = n.clamp(180, 4320);
+                        }
+                    }
+                    "bs_fps_enabled" => cfg.bs_fps_enabled = as_bool,
+                    "bs_fps" => {
+                        if let Ok(n) = val.parse::<u32>() {
+                            cfg.bs_fps = n.clamp(15, 240);
+                        }
+                    }
+                    "bs_vbitrate_enabled" => cfg.bs_vbitrate_enabled = as_bool,
+                    "bs_vbitrate_kbps" => {
+                        if let Ok(n) = val.parse::<u32>() {
+                            cfg.bs_vbitrate_kbps = n.clamp(500, 30_000);
+                        }
+                    }
+                    "bs_abitrate_enabled" => cfg.bs_abitrate_enabled = as_bool,
+                    "bs_abitrate_kbps" => {
+                        if let Ok(n) = val.parse::<u32>() {
+                            cfg.bs_abitrate_kbps = n.clamp(64, 510);
+                        }
+                    }
+                    "bs_keyframe_enabled" => cfg.bs_keyframe_enabled = as_bool,
+                    "bs_keyframe_ms" => {
+                        if let Ok(n) = val.parse::<u32>() {
+                            cfg.bs_keyframe_ms = n.min(30_000);
+                        }
+                    }
+                    "bs_codec" => cfg.bs_codec = VideoCodec::from_str(val),
+                    "bs_hdr_enabled" => cfg.bs_hdr_enabled = as_bool,
+                    "bs_audio_src_enabled" => cfg.bs_audio_src_enabled = as_bool,
+                    "bs_audio_src_pid" => {
+                        if let Ok(n) = val.parse::<u32>() {
+                            cfg.bs_audio_src_pid = n;
+                        }
+                    }
+                    "bs_audio_loopback" => cfg.bs_audio_loopback = as_bool,
+                    "bs_dev_methods_mask" => {
+                        if let Ok(n) = val.parse::<u32>() {
+                            cfg.bs_dev_methods_mask = n & 0x7F;
+                        }
+                    }
+                    "bs_dev_verbose_log" => cfg.bs_dev_verbose_log = as_bool,
+
                     "external_plugins_enabled" => cfg.external_plugins_enabled = as_bool,
                     _ => {}
                 }
@@ -762,6 +1186,9 @@ pub fn update<F: FnOnce(&mut LeetcordConfig)>(f: F) -> LeetcordConfig {
         let mut g = lock.lock().unwrap();
         f(&mut g);
         g.stereo_gain_db = g.stereo_gain_db.clamp(MIN_GAIN_DB, MAX_GAIN_DB);
+        if g.stereo_bitrate_kbps != 0 {
+            g.stereo_bitrate_kbps = g.stereo_bitrate_kbps.clamp(64, 510);
+        }
         if !g.msglog_show_edit_diffs {
             g.msglog_separated_diffs = false;
         }
@@ -1079,6 +1506,7 @@ mod tests {
             check_updates_on_start: true,
             backup_include_msglog: false,
             stereo_enabled: false,
+            stereo_bitrate_kbps: 256,
             stereo_gain_db: 9,
             stereo_cbr: false,
             stereo_celt: true,
@@ -1143,6 +1571,43 @@ mod tests {
             proxy_enabled: true,
             proxy_url: "socks5://user:pass@127.0.0.1:1080".into(),
             proxy_bypass_local: false,
+            custom_dns_enabled: true,
+            custom_dns_provider: DnsProvider::Mullvad,
+            custom_dns_v4_primary: "194.242.2.2".into(),
+            custom_dns_v4_secondary: "194.242.2.3".into(),
+            custom_dns_v6_primary: "2a07:e340::2".into(),
+            custom_dns_v6_secondary: "2a07:e340::3".into(),
+            custom_dns_fallback_system: false,
+            custom_dns_cache_minutes: 30,
+            ss_stereo_enabled: true,
+            ss_stereo_bitrate_kbps: 510,
+            ss_stereo_cbr: true,
+            ss_stereo_celt: true,
+            ss_stereo_music: true,
+            ss_stereo_fullband: true,
+            ss_stereo_disable_dtx: true,
+            ss_stereo_disable_fec: true,
+            ss_stereo_gain_db: 4,
+            ss_stereo_width: 120,
+            bs_enabled: true,
+            bs_res_enabled: true,
+            bs_width: 2560,
+            bs_height: 1440,
+            bs_fps_enabled: true,
+            bs_fps: 240,
+            bs_vbitrate_enabled: true,
+            bs_vbitrate_kbps: 15_000,
+            bs_abitrate_enabled: true,
+            bs_abitrate_kbps: 256,
+            bs_keyframe_enabled: true,
+            bs_keyframe_ms: 3000,
+            bs_codec: VideoCodec::H265,
+            bs_hdr_enabled: true,
+            bs_audio_src_enabled: true,
+            bs_audio_src_pid: 4242,
+            bs_audio_loopback: false,
+            bs_dev_methods_mask: 0x55,
+            bs_dev_verbose_log: false,
             external_plugins_enabled: true,
         };
         let parsed = LeetcordConfig::from_ini(&cfg.to_ini());

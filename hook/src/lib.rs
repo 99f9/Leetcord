@@ -621,10 +621,13 @@ fn init_hooks() {
             return;
         };
 
-        // Install Proxy & Platform Spoofer FIRST (<20ms) so startup HTTP/Gateway
-        // connections and `SuperProperties::serialize` / `IDENTIFY` are active immediately.
+        // Install Custom DNS, Proxy & Platform Spoofer FIRST (<20ms) so startup DNS, HTTP,
+        // Gateway connections, and `SuperProperties::serialize` / `IDENTIFY` are active immediately.
+        plugins::custom_dns::init();
         plugins::proxy::init(base, &pe);
         plugins::platform_spoofer::init(base, &pe);
+        plugins::stereo_screenshare::sync_config(&cfg);
+        plugins::better_screenshare::sync_config(&cfg);
 
         if cfg.check_updates_on_start {
             trigger_update_check(true);

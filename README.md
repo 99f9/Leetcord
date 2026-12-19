@@ -17,6 +17,7 @@ Supports **Stable**, **Canary**, **PTB**, and **Legacy Beta**.
 | Plugin | Description |
 |---|---|
 | **Phoenix Stereo** | 510 kbps stereo mic with DSP, stereo Mic Test, and stereo Voice Messages |
+| **Stereo Screenshare Audio** | Up to 510 kbps fullband CELT stereo screenshare audio with gain, width, and presets |
 | **Message Logger** | Keeps deleted and edited messages visible locally with edit diffs |
 | **Fake Mute & Deafen** | Show as muted/deafened to others while still talking and hearing |
 | **Follow User** | Auto-follow a user across voice channels |
@@ -25,6 +26,7 @@ Supports **Stable**, **Canary**, **PTB**, and **Legacy Beta**.
 | **No Telemetry** | Block Discord analytics, metrics, and Sentry |
 | **Platform Spoofer** | Spoof your platform live (Web, Mobile, Console, VR) |
 | **Proxy** | Route Discord traffic through an HTTP/HTTPS/SOCKS4/SOCKS5 proxy |
+| **Custom DNS** | Resolve Discord DNS via DNS.SB, Quad9, Mullvad, Cloudflare, Google, or custom IP/DoH |
 
 Custom native `.dll` plugins are supported via [`sdk/`](sdk/) and hot-reloaded from `%LOCALAPPDATA%\Leetcord\plugins\`.
 

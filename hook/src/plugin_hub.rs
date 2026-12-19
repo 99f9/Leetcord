@@ -14,12 +14,12 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::config::{self, LeetcordConfig, SpoofPlatform, UiTheme};
+use crate::config::{self, DnsProvider, LeetcordConfig, SpoofPlatform, UiTheme, VideoCodec};
 use crate::gpui::{self, ButtonSize, ButtonVariant, ClickAction, Div, ManaButton};
 use crate::offsets::SettingsOffsets;
 use crate::plugins::{
-    ext_loader, fake_mute_deafen, follow_user, msglog, no_telemetry, platform_spoofer, proxy,
-    silent_call, silent_typing, stereo,
+    better_screenshare, custom_dns, ext_loader, fake_mute_deafen, follow_user, msglog,
+    no_telemetry, platform_spoofer, proxy, silent_call, silent_typing, stereo, stereo_screenshare,
 };
 use crate::ui_kit::{
     divider, item_card, micro_chip, open_setting_row, open_toggle_row, page_heading,
@@ -42,14 +42,30 @@ struct RealPlugin {
     description: &'static str,
 }
 
-const REAL_PLUGINS: [RealPlugin; 9] = [
+const REAL_PLUGINS: [RealPlugin; 12] = [
     RealPlugin {
         id: "phoenix-stereo",
         title: "Phoenix Stereo",
         author: "99f9",
         category: "Audio",
-        version: "v2.2.0",
-        description: "510 kbps stereo mic with DSP suite, true stereo Mic Test, and stereo Voice Messages.",
+        version: "v2.3.0",
+        description: "Configurable stereo mic (Auto / 64-510 kbps) with DSP suite, stereo Mic Test, and stereo Voice Messages.",
+    },
+    RealPlugin {
+        id: "stereo-screenshare",
+        title: "Stereo Screenshare Audio",
+        author: "99f9",
+        category: "Audio",
+        version: "v1.0.0",
+        description: "Up to 510 kbps fullband CELT stereo screenshare audio with live gain, width, and presets.",
+    },
+    RealPlugin {
+        id: "better-screenshare",
+        title: "Better Screenshare [DEV]",
+        author: "99f9",
+        category: "Video",
+        version: "dev",
+        description: "Custom screenshare resolution, framerate up to 240 fps, bitrate, codec, HDR, keyframe interval, and audio source.",
     },
     RealPlugin {
         id: "message-logger",
@@ -115,6 +131,14 @@ const REAL_PLUGINS: [RealPlugin; 9] = [
         version: "v1.0.0",
         description: "Routes all Discord requests and Gateway traffic through an HTTP, HTTPS, SOCKS4, or SOCKS5 proxy.",
     },
+    RealPlugin {
+        id: "custom-dns",
+        title: "Custom DNS",
+        author: "99f9",
+        category: "Privacy",
+        version: "v1.0.0",
+        description: "Resolves Discord DNS directly via DNS.SB, Quad9, Mullvad, Cloudflare, Google, or custom IPv4/IPv6 servers.",
+    },
 ];
 
 // ============================================================================
@@ -133,15 +157,17 @@ enum PluginFilter {
     All = 0,
     Enabled = 1,
     Audio = 2,
+    Video = 5,
     Chat = 3,
     Privacy = 4,
 }
 
 impl PluginFilter {
-    const ALL: [PluginFilter; 5] = [
+    const ALL: [PluginFilter; 6] = [
         PluginFilter::All,
         PluginFilter::Enabled,
         PluginFilter::Audio,
+        PluginFilter::Video,
         PluginFilter::Chat,
         PluginFilter::Privacy,
     ];
@@ -152,6 +178,7 @@ impl PluginFilter {
             2 => Self::Audio,
             3 => Self::Chat,
             4 => Self::Privacy,
+            5 => Self::Video,
             _ => Self::All,
         }
     }
@@ -161,6 +188,7 @@ impl PluginFilter {
             Self::All => "All",
             Self::Enabled => "Enabled",
             Self::Audio => "Audio",
+            Self::Video => "Video",
             Self::Chat => "Chat",
             Self::Privacy => "Privacy",
         }
@@ -171,6 +199,7 @@ impl PluginFilter {
             Self::All => "lc-flt-all",
             Self::Enabled => "lc-flt-on",
             Self::Audio => "lc-flt-audio",
+            Self::Video => "lc-flt-video",
             Self::Chat => "lc-flt-chat",
             Self::Privacy => "lc-flt-priv",
         }
@@ -345,6 +374,8 @@ const ACT_STEREO_WIDTH: u32 = 24;
 const ACT_STEREO_HAAS: u32 = 25;
 const ACT_STEREO_GATE: u32 = 26;
 const ACT_STEREO_DSP_TOGGLE: u32 = 27;
+const ACT_STEREO_SET_BITRATE: u32 = 247;
+const ACT_STEREO_BITRATE_DELTA: u32 = 248;
 
 // External Native DLL Plugins
 const ACT_EXT_TOGGLE_LOADER: u32 = 140;
@@ -410,6 +441,44 @@ const ACT_FONT_SET_SCALE: u32 = 125;
 
 // Stereo Voice Messages bitrate
 const ACT_STEREO_VM_BITRATE: u32 = 135;
+
+// Custom DNS
+const ACT_DNS_SET_PROVIDER: u32 = 200;
+const ACT_DNS_PASTE_V4: u32 = 201;
+const ACT_DNS_PASTE_V6: u32 = 202;
+const ACT_DNS_CLEAR_CUSTOM: u32 = 203;
+const ACT_DNS_TOGGLE_FALLBACK: u32 = 204;
+const ACT_DNS_SET_TTL: u32 = 205;
+const ACT_DNS_TEST: u32 = 206;
+const ACT_DNS_CLEAR_CACHE: u32 = 207;
+const ACT_DNS_RECONNECT: u32 = 208;
+
+// Stereo Screenshare Audio
+const ACT_SS_SET_PRESET: u32 = 220;
+const ACT_SS_TOGGLE_FLAG: u32 = 221;
+const ACT_SS_SET_BITRATE: u32 = 222;
+const ACT_SS_GAIN_DELTA: u32 = 223;
+const ACT_SS_WIDTH_DELTA: u32 = 224;
+const ACT_SS_TEST_TONE: u32 = 225;
+
+// Better Screenshare [DEV LAB]
+const ACT_BS_SET_PRESET: u32 = 230;
+const ACT_BS_TOGGLE_OPT: u32 = 231;
+const ACT_BS_SET_RES: u32 = 232;
+const ACT_BS_WIDTH_DELTA: u32 = 233;
+const ACT_BS_HEIGHT_DELTA: u32 = 234;
+const ACT_BS_SET_FPS: u32 = 235;
+const ACT_BS_FPS_DELTA: u32 = 236;
+const ACT_BS_SET_VBITRATE: u32 = 237;
+const ACT_BS_VBITRATE_DELTA: u32 = 238;
+const ACT_BS_SET_ABITRATE: u32 = 239;
+const ACT_BS_SET_KEYFRAME: u32 = 240;
+const ACT_BS_SET_CODEC: u32 = 241;
+const ACT_BS_REFRESH_AUDIO_SRC: u32 = 242;
+const ACT_BS_SET_AUDIO_PID: u32 = 243;
+const ACT_BS_TOGGLE_METHOD: u32 = 244;
+const ACT_BS_DUMP_LOG: u32 = 245;
+const ACT_BS_CLEAR_TRACE: u32 = 246;
 
 // Changelog
 const ACT_REFRESH_CHANGELOG: u32 = 50;
@@ -517,6 +586,28 @@ fn handle_click_action(action: ClickAction, app: *mut u8) {
                         });
                         proxy::apply_live(true);
                         next.proxy_enabled
+                    }
+                    "custom-dns" => {
+                        let next = config::update(|c| {
+                            c.custom_dns_enabled = !c.custom_dns_enabled
+                        });
+                        custom_dns::on_config_changed();
+                        next.custom_dns_enabled
+                    }
+                    "stereo-screenshare" => {
+                        let next = config::update(|c| {
+                            c.ss_stereo_enabled = !c.ss_stereo_enabled
+                        });
+                        stereo_screenshare::sync_config(&next);
+                        better_screenshare::sync_config(&next);
+                        next.ss_stereo_enabled
+                    }
+                    "better-screenshare" => {
+                        let next = config::update(|c| {
+                            c.bs_enabled = !c.bs_enabled
+                        });
+                        better_screenshare::sync_config(&next);
+                        next.bs_enabled
                     }
                     _ => false,
                 };
@@ -666,6 +757,45 @@ fn handle_click_action(action: ClickAction, app: *mut u8) {
                     false,
                 );
             }
+        }
+        ACT_STEREO_SET_BITRATE => {
+            let target = if action.arg == 0 {
+                0
+            } else {
+                action.arg.clamp(64, 510)
+            };
+            let next = config::update(|c| c.stereo_bitrate_kbps = target);
+            stereo::notify_config_changed(&next);
+            let msg = if next.stereo_bitrate_kbps == 0 {
+                "Phoenix Stereo voice bitrate set to Auto (follows Discord channel slider, live)".to_string()
+            } else {
+                format!(
+                    "Phoenix Stereo voice bitrate set to {} kbps (~{} kbps wire, applied live)",
+                    next.stereo_bitrate_kbps,
+                    next.stereo_bitrate_kbps + 25
+                )
+            };
+            set_note(msg, false);
+        }
+        ACT_STEREO_BITRATE_DELTA => {
+            let delta = action.arg as i32;
+            let fallback = stereo::status_snapshot().discord_bitrate_kbps.clamp(64, 510) as i32;
+            let next = config::update(|c| {
+                let base = if c.stereo_bitrate_kbps == 0 {
+                    fallback
+                } else {
+                    c.stereo_bitrate_kbps as i32
+                };
+                c.stereo_bitrate_kbps = (base + delta).clamp(64, 510) as u32;
+            });
+            stereo::notify_config_changed(&next);
+            set_note(
+                format!(
+                    "Phoenix Stereo voice bitrate set to {} kbps (live)",
+                    next.stereo_bitrate_kbps
+                ),
+                false,
+            );
         }
         ACT_STEREO_PROFILE => {
             let label = match action.arg {
@@ -1155,6 +1285,345 @@ fn handle_click_action(action: ClickAction, app: *mut u8) {
                 set_note("Flushed proxy cache and reconnecting Gateway...", false);
             }
         }
+        ACT_DNS_SET_PROVIDER => {
+            if let Some(&prov) = DnsProvider::ALL.get(action.arg as usize) {
+                let _ = config::update(|c| c.custom_dns_provider = prov);
+                custom_dns::on_config_changed();
+                set_note(format!("DNS provider set to {}.", prov.label()), false);
+            }
+        }
+        ACT_DNS_PASTE_V4 => match config::read_text_from_clipboard() {
+            Ok(raw) => match custom_dns::parse_custom_dns_input(&raw, false) {
+                Ok((p1, p2)) => {
+                    let _ = config::update(|c| {
+                        c.custom_dns_provider = DnsProvider::Custom;
+                        c.custom_dns_v4_primary = p1.clone();
+                        c.custom_dns_v4_secondary = p2.clone();
+                    });
+                    custom_dns::on_config_changed();
+                    set_note(
+                        if p2.is_empty() {
+                            format!("Custom IPv4 DNS set to {p1}.")
+                        } else {
+                            format!("Custom IPv4 DNS set to {p1}, {p2}.")
+                        },
+                        false,
+                    );
+                }
+                Err(e) => set_note(e, true),
+            },
+            Err(e) => set_note(e, true),
+        },
+        ACT_DNS_PASTE_V6 => match config::read_text_from_clipboard() {
+            Ok(raw) => match custom_dns::parse_custom_dns_input(&raw, true) {
+                Ok((p1, p2)) => {
+                    let _ = config::update(|c| {
+                        c.custom_dns_provider = DnsProvider::Custom;
+                        c.custom_dns_v6_primary = p1.clone();
+                        c.custom_dns_v6_secondary = p2.clone();
+                    });
+                    custom_dns::on_config_changed();
+                    set_note(
+                        if p2.is_empty() {
+                            format!("Custom IPv6 DNS set to {p1}.")
+                        } else {
+                            format!("Custom IPv6 DNS set to {p1}, {p2}.")
+                        },
+                        false,
+                    );
+                }
+                Err(e) => set_note(e, true),
+            },
+            Err(e) => set_note(e, true),
+        },
+        ACT_DNS_CLEAR_CUSTOM => {
+            let _ = config::update(|c| {
+                c.custom_dns_v4_primary.clear();
+                c.custom_dns_v4_secondary.clear();
+                c.custom_dns_v6_primary.clear();
+                c.custom_dns_v6_secondary.clear();
+            });
+            custom_dns::on_config_changed();
+            set_note("Cleared custom DNS server addresses.", false);
+        }
+        ACT_DNS_TOGGLE_FALLBACK => {
+            let next = config::update(|c| {
+                c.custom_dns_fallback_system = !c.custom_dns_fallback_system
+            });
+            set_note(
+                if next.custom_dns_fallback_system {
+                    "System DNS fallback enabled."
+                } else {
+                    "Strict Custom DNS mode (no system fallback)."
+                },
+                false,
+            );
+        }
+        ACT_DNS_SET_TTL => {
+            let mins = action.arg.clamp(1, 120);
+            let _ = config::update(|c| c.custom_dns_cache_minutes = mins);
+            set_note(format!("DNS cache TTL cap set to {mins}m."), false);
+        }
+        ACT_DNS_TEST => {
+            custom_dns::run_test_async();
+            set_note("Testing Custom DNS resolution for discord.com...", false);
+        }
+        ACT_DNS_CLEAR_CACHE => {
+            let n = custom_dns::clear_cache();
+            set_note(format!("Cleared {n} cached DNS record(s)."), false);
+        }
+        ACT_DNS_RECONNECT => {
+            custom_dns::clear_cache();
+            let ok = platform_spoofer::trigger_live_gateway_reconnect();
+            set_note(
+                if ok {
+                    "Cleared DNS cache and reconnecting Gateway..."
+                } else {
+                    "Cleared DNS cache (Gateway reconnect unavailable yet)."
+                },
+                false,
+            );
+        }
+        ACT_SS_SET_PRESET => {
+            if let Some(&preset) = stereo_screenshare::ScreensharePreset::ALL.get(action.arg as usize) {
+                let next = config::update(|c| preset.apply(c));
+                stereo_screenshare::sync_config(&next);
+                set_note(format!("Screenshare preset set to {}.", preset.label()), false);
+            }
+        }
+        ACT_SS_TOGGLE_FLAG => {
+            let next = config::update(|c| match action.arg {
+                0 => c.ss_stereo_cbr = !c.ss_stereo_cbr,
+                1 => c.ss_stereo_celt = !c.ss_stereo_celt,
+                2 => c.ss_stereo_music = !c.ss_stereo_music,
+                3 => c.ss_stereo_fullband = !c.ss_stereo_fullband,
+                4 => c.ss_stereo_disable_dtx = !c.ss_stereo_disable_dtx,
+                5 => c.ss_stereo_disable_fec = !c.ss_stereo_disable_fec,
+                _ => {}
+            });
+            stereo_screenshare::sync_config(&next);
+            set_note("Updated Screenshare Audio setting (applied live).", false);
+        }
+        ACT_SS_SET_BITRATE => {
+            let kbps = action.arg;
+            let next = config::update(|c| {
+                c.ss_stereo_bitrate_kbps = if kbps == 0 { 0 } else { kbps.clamp(64, 510) };
+            });
+            stereo_screenshare::sync_config(&next);
+            set_note(
+                if next.ss_stereo_bitrate_kbps == 0 {
+                    "Screenshare bitrate set to Native.".into()
+                } else {
+                    format!("Screenshare bitrate set to {} kbps.", next.ss_stereo_bitrate_kbps)
+                },
+                false,
+            );
+        }
+        ACT_SS_GAIN_DELTA => {
+            let delta = action.arg as i32 as i8;
+            let next = config::update(|c| {
+                c.ss_stereo_gain_db = (c.ss_stereo_gain_db.saturating_add(delta)).clamp(-6, 12);
+            });
+            stereo_screenshare::sync_config(&next);
+            set_note(
+                format!("Screenshare gain set to {:+} dB.", next.ss_stereo_gain_db),
+                false,
+            );
+        }
+        ACT_SS_WIDTH_DELTA => {
+            let delta = action.arg as i32;
+            let next = config::update(|c| {
+                c.ss_stereo_width = (c.ss_stereo_width as i32 + delta).clamp(50, 150) as u16;
+            });
+            stereo_screenshare::sync_config(&next);
+            set_note(
+                format!("Screenshare stereo width set to {}%.", next.ss_stereo_width),
+                false,
+            );
+        }
+        ACT_SS_TEST_TONE => {
+            stereo_screenshare::trigger_stereo_test_tone();
+            set_note("Playing 1.5s L(440Hz)/R(660Hz) stereo check tone on stream...", false);
+        }
+        ACT_BS_SET_PRESET => {
+            if let Some(&preset) = better_screenshare::BetterScreensharePreset::ALL.get(action.arg as usize) {
+                let next = config::update(|c| preset.apply(c));
+                better_screenshare::sync_config(&next);
+                set_note(format!("Better Screenshare preset: {}.", preset.label()), false);
+            }
+        }
+        ACT_BS_TOGGLE_OPT => {
+            let next = config::update(|c| match action.arg {
+                0 => c.bs_res_enabled = !c.bs_res_enabled,
+                1 => c.bs_fps_enabled = !c.bs_fps_enabled,
+                2 => c.bs_vbitrate_enabled = !c.bs_vbitrate_enabled,
+                3 => {
+                    if !c.ss_stereo_enabled {
+                        c.bs_abitrate_enabled = !c.bs_abitrate_enabled;
+                    }
+                }
+                4 => c.bs_keyframe_enabled = !c.bs_keyframe_enabled,
+                5 => c.bs_hdr_enabled = !c.bs_hdr_enabled,
+                6 => c.bs_audio_src_enabled = !c.bs_audio_src_enabled,
+                7 => c.bs_audio_loopback = !c.bs_audio_loopback,
+                8 => c.bs_dev_verbose_log = !c.bs_dev_verbose_log,
+                _ => {}
+            });
+            better_screenshare::sync_config(&next);
+            set_note("Updated Better Screenshare option.", false);
+        }
+        ACT_BS_SET_RES => {
+            if let Some(&(w, h, lbl)) = better_screenshare::RES_PRESETS.get(action.arg as usize) {
+                let next = config::update(|c| {
+                    c.bs_res_enabled = true;
+                    c.bs_width = w;
+                    c.bs_height = h;
+                });
+                better_screenshare::sync_config(&next);
+                set_note(format!("Target resolution set to {lbl} ({w}x{h})."), false);
+            }
+        }
+        ACT_BS_WIDTH_DELTA => {
+            let delta = action.arg as i32;
+            let next = config::update(|c| {
+                c.bs_res_enabled = true;
+                c.bs_width = (c.bs_width as i32 + delta)
+                    .clamp(better_screenshare::MIN_WIDTH as i32, better_screenshare::MAX_WIDTH as i32) as u32;
+            });
+            better_screenshare::sync_config(&next);
+            set_note(format!("Resolution: {}x{}.", next.bs_width, next.bs_height), false);
+        }
+        ACT_BS_HEIGHT_DELTA => {
+            let delta = action.arg as i32;
+            let next = config::update(|c| {
+                c.bs_res_enabled = true;
+                c.bs_height = (c.bs_height as i32 + delta)
+                    .clamp(better_screenshare::MIN_HEIGHT as i32, better_screenshare::MAX_HEIGHT as i32) as u32;
+            });
+            better_screenshare::sync_config(&next);
+            set_note(format!("Resolution: {}x{}.", next.bs_width, next.bs_height), false);
+        }
+        ACT_BS_SET_FPS => {
+            let fps = action.arg.clamp(better_screenshare::MIN_FPS, better_screenshare::MAX_FPS);
+            let next = config::update(|c| {
+                c.bs_fps_enabled = true;
+                c.bs_fps = fps;
+            });
+            better_screenshare::sync_config(&next);
+            set_note(format!("Target framerate set to {fps} fps."), false);
+        }
+        ACT_BS_FPS_DELTA => {
+            let delta = action.arg as i32;
+            let next = config::update(|c| {
+                c.bs_fps_enabled = true;
+                c.bs_fps = (c.bs_fps as i32 + delta)
+                    .clamp(better_screenshare::MIN_FPS as i32, better_screenshare::MAX_FPS as i32) as u32;
+            });
+            better_screenshare::sync_config(&next);
+            set_note(format!("Target framerate set to {} fps.", next.bs_fps), false);
+        }
+        ACT_BS_SET_VBITRATE => {
+            let kbps = action.arg.clamp(
+                better_screenshare::MIN_VBITRATE_KBPS,
+                better_screenshare::MAX_VBITRATE_KBPS,
+            );
+            let next = config::update(|c| {
+                c.bs_vbitrate_enabled = true;
+                c.bs_vbitrate_kbps = kbps;
+            });
+            better_screenshare::sync_config(&next);
+            set_note(format!("Target video bitrate set to {kbps} kbps."), false);
+        }
+        ACT_BS_VBITRATE_DELTA => {
+            let delta = action.arg as i32;
+            let next = config::update(|c| {
+                c.bs_vbitrate_enabled = true;
+                c.bs_vbitrate_kbps = (c.bs_vbitrate_kbps as i32 + delta).clamp(
+                    better_screenshare::MIN_VBITRATE_KBPS as i32,
+                    better_screenshare::MAX_VBITRATE_KBPS as i32,
+                ) as u32;
+            });
+            better_screenshare::sync_config(&next);
+            set_note(format!("Target video bitrate set to {} kbps.", next.bs_vbitrate_kbps), false);
+        }
+        ACT_BS_SET_ABITRATE => {
+            let cfg_now = config::get();
+            if cfg_now.ss_stereo_enabled {
+                set_note("Audio bitrate is disabled while Stereo Screenshare Audio is ON.", true);
+            } else {
+                let kbps = action.arg.clamp(
+                    better_screenshare::MIN_ABITRATE_KBPS,
+                    better_screenshare::MAX_ABITRATE_KBPS,
+                );
+                let next = config::update(|c| {
+                    c.bs_abitrate_enabled = true;
+                    c.bs_abitrate_kbps = kbps;
+                });
+                better_screenshare::sync_config(&next);
+                set_note(format!("Screenshare audio bitrate set to {kbps} kbps."), false);
+            }
+        }
+        ACT_BS_SET_KEYFRAME => {
+            let ms = action.arg.min(better_screenshare::MAX_KEYFRAME_MS);
+            let next = config::update(|c| {
+                c.bs_keyframe_enabled = true;
+                c.bs_keyframe_ms = ms;
+            });
+            better_screenshare::sync_config(&next);
+            set_note(
+                if ms == 0 {
+                    "Keyframe interval set to Auto (0 ms).".into()
+                } else {
+                    format!("Keyframe interval set to {ms} ms.")
+                },
+                false,
+            );
+        }
+        ACT_BS_SET_CODEC => {
+            let codec = VideoCodec::from_u32(action.arg);
+            let next = config::update(|c| c.bs_codec = codec);
+            better_screenshare::sync_config(&next);
+            set_note(format!("Target video codec set to {}.", codec.label()), false);
+        }
+        ACT_BS_REFRESH_AUDIO_SRC => {
+            let list = better_screenshare::refresh_audio_sources();
+            set_note(format!("Found {} running window audio sources.", list.len()), false);
+        }
+        ACT_BS_SET_AUDIO_PID => {
+            let pid = action.arg;
+            let next = config::update(|c| {
+                c.bs_audio_src_pid = pid;
+                c.bs_audio_src_enabled = pid != 0;
+            });
+            better_screenshare::sync_config(&next);
+            set_note(
+                if pid == 0 {
+                    "Audio source reset to Discord default.".into()
+                } else {
+                    format!("Audio source PID set to {pid}.")
+                },
+                false,
+            );
+        }
+        ACT_BS_TOGGLE_METHOD => {
+            let bit = action.arg & better_screenshare::METHOD_ALL;
+            let next = config::update(|c| {
+                c.bs_dev_methods_mask ^= bit;
+            });
+            better_screenshare::sync_config(&next);
+            set_note(
+                format!("Dev Lab method mask: 0x{:02X}.", next.bs_dev_methods_mask),
+                false,
+            );
+        }
+        ACT_BS_DUMP_LOG => {
+            let n = better_screenshare::dump_trace_to_log();
+            set_note(format!("Dumped {n} CBOR trace entries to leetcord.log."), false);
+        }
+        ACT_BS_CLEAR_TRACE => {
+            better_screenshare::clear_trace();
+            set_note("Cleared Dev Lab CBOR trace.", false);
+        }
         ACT_REFRESH_CHANGELOG => {
             trigger_changelog_fetch(true);
             set_note("Fetching releases from github.com/99f9/leetcord...", false);
@@ -1221,6 +1690,8 @@ fn handle_click_action(action: ClickAction, app: *mut u8) {
                 match config::restore_backup_from_str(&raw, mp.as_deref()) {
                     Ok((restored_cfg, restored_logs)) => {
                         stereo::notify_config_changed(&restored_cfg);
+                        stereo_screenshare::sync_config(&restored_cfg);
+                        better_screenshare::sync_config(&restored_cfg);
                         if restored_logs {
                             msglog::reload_from_disk();
                         }
@@ -1251,6 +1722,8 @@ fn handle_click_action(action: ClickAction, app: *mut u8) {
                 match config::restore_backup_file(&target.path, mp.as_deref()) {
                     Ok((restored_cfg, restored_logs)) => {
                         stereo::notify_config_changed(&restored_cfg);
+                        stereo_screenshare::sync_config(&restored_cfg);
+                        better_screenshare::sync_config(&restored_cfg);
                         if restored_logs {
                             msglog::reload_from_disk();
                         }
@@ -1279,6 +1752,8 @@ fn handle_click_action(action: ClickAction, app: *mut u8) {
         ACT_BACKUP_RESET_DEFAULTS => {
             let next = config::reset_defaults();
             stereo::notify_config_changed(&next);
+            stereo_screenshare::sync_config(&next);
+            better_screenshare::sync_config(&next);
             proxy::apply_live(true);
             set_note("Reset all Leetcord settings to defaults (applied live).", false);
         }
@@ -1701,6 +2176,7 @@ unsafe fn build_home_page(
     let (set_active, set_total) = crate::settings_hooks_counts();
     let (host_ver, host_path) = crate::host_exe_info();
 
+    let bs_stats = better_screenshare::stats_snapshot();
     let total_hooks_on = set_active
         + st_stats.hooks_active
         + ml_stats.hooks_active
@@ -1711,7 +2187,8 @@ unsafe fn build_home_page(
         + sc_stats.hooks_active
         + fu_stats.hooks_active
         + px_stats.hooks_active
-        + nm_stats.hooks_active;
+        + nm_stats.hooks_active
+        + (bs_stats.hook_active as u32);
     let total_hooks_all = set_total
         + st_stats.hooks_total
         + ml_stats.hooks_total
@@ -1722,7 +2199,8 @@ unsafe fn build_home_page(
         + sc_stats.hooks_total
         + fu_stats.hooks_total
         + px_stats.hooks_total
-        + nm_stats.hooks_total;
+        + nm_stats.hooks_total
+        + 1;
     let active_plugins = (cfg.stereo_enabled as u32)
         + (cfg.msglog_enabled as u32)
         + (cfg.silent_typing_enabled as u32)
@@ -1731,7 +2209,10 @@ unsafe fn build_home_page(
         + (cfg.fake_voice_enabled as u32)
         + (cfg.silent_call_enabled as u32)
         + (cfg.follow_user_enabled as u32)
-        + (cfg.proxy_enabled as u32);
+        + (cfg.proxy_enabled as u32)
+        + (cfg.custom_dns_enabled as u32)
+        + (cfg.ss_stereo_enabled as u32)
+        + (cfg.bs_enabled as u32);
     let logged_total = ml_stats.deleted_count + ml_stats.edited_count;
 
     let (off_val, off_sub, off_dot) = match offsets_opt {
@@ -1816,9 +2297,16 @@ unsafe fn build_home_page(
         None,
     ));
 
+    let stereo_br_label = if cfg.stereo_bitrate_kbps == 0 {
+        format!("Auto ({} kbps)", st_stats.discord_bitrate_kbps)
+    } else {
+        format!("{} kbps", cfg.stereo_bitrate_kbps)
+    };
     let stereo_sub = format!(
-        "{} · 510 kbps · Gain {:+} dB · {}/{} hooks{}",
-        if st_stats.in_call {
+        "{} · {} · Gain {:+} dB · {}/{} hooks{}",
+        if st_stats.legacy_conflict {
+            "CONFLICT (standalone phoenix_stereo_hook.dll loaded)"
+        } else if st_stats.in_call {
             if st_stats.true_stereo { "In call (stereo)" } else { "In call" }
         } else if st_stats.waiting_media {
             "Waiting for voice call"
@@ -1827,6 +2315,7 @@ unsafe fn build_home_page(
         } else {
             "Disabled"
         },
+        stereo_br_label,
         cfg.stereo_gain_db,
         st_stats.hooks_active,
         st_stats.hooks_total,
@@ -2386,7 +2875,10 @@ unsafe fn build_plugins_page(
         + (cfg.fake_voice_enabled as usize)
         + (cfg.silent_call_enabled as usize)
         + (cfg.follow_user_enabled as usize)
-        + (cfg.proxy_enabled as usize);
+        + (cfg.proxy_enabled as usize)
+        + (cfg.custom_dns_enabled as usize)
+        + (cfg.ss_stereo_enabled as usize)
+        + (cfg.bs_enabled as usize);
     page = page.child_div(page_heading(
         p,
         "Plugins",
@@ -2501,12 +2993,16 @@ unsafe fn build_plugins_page(
             "silent-call" => cfg.silent_call_enabled,
             "follow-user" => cfg.follow_user_enabled,
             "proxy" => cfg.proxy_enabled,
+            "custom-dns" => cfg.custom_dns_enabled,
+            "stereo-screenshare" => cfg.ss_stereo_enabled,
+            "better-screenshare" => cfg.bs_enabled,
             _ => false,
         };
         let cat_ok = match filter {
             PluginFilter::All => true,
             PluginFilter::Enabled => enabled,
             PluginFilter::Audio => plg.category == "Audio",
+            PluginFilter::Video => plg.category == "Video",
             PluginFilter::Chat => plg.category == "Chat",
             PluginFilter::Privacy => plg.category == "Privacy",
         };
@@ -2524,14 +3020,25 @@ unsafe fn build_plugins_page(
         let live_meta = match plg.id {
             "phoenix-stereo" => {
                 let st = stereo::status_snapshot();
-                format!(
-                    "{}/{} hooks · 510 kbps CELT · Gain {:+} dB · W {}%{}",
-                    st.hooks_active,
-                    st.hooks_total,
-                    cfg.stereo_gain_db,
-                    cfg.stereo_width,
-                    if st.clipping { " · LIMITING" } else { "" }
-                )
+                let br_lbl = if cfg.stereo_bitrate_kbps == 0 {
+                    format!("Auto ({}k)", st.discord_bitrate_kbps)
+                } else {
+                    format!("{} kbps", cfg.stereo_bitrate_kbps)
+                };
+                if st.legacy_conflict {
+                    "CONFLICT · standalone phoenix_stereo_hook.dll is loaded (restart without it)".to_string()
+                } else {
+                    format!(
+                        "{}/{} hooks · {} {} · Gain {:+} dB · W {}%{}",
+                        st.hooks_active,
+                        st.hooks_total,
+                        br_lbl,
+                        if cfg.stereo_cbr { "CBR" } else { "CVBR" },
+                        cfg.stereo_gain_db,
+                        cfg.stereo_width,
+                        if st.clipping { " · LIMITING" } else { "" }
+                    )
+                }
             }
             "message-logger" => {
                 let ml = msglog::stats_snapshot();
@@ -2618,6 +3125,72 @@ unsafe fn build_plugins_page(
                     px.hooks_active, px.hooks_total, px.proxied_count
                 )
             }
+            "custom-dns" => {
+                let dns = custom_dns::stats_snapshot();
+                let srvs = custom_dns::active_servers_summary(cfg);
+                format!(
+                    "{}/{} hooks · {} ({srvs}) · {} resolved · {} cached",
+                    dns.hooks_active,
+                    dns.hooks_total,
+                    cfg.custom_dns_provider.label(),
+                    dns.resolved_count,
+                    dns.cache_entries
+                )
+            }
+            "stereo-screenshare" => {
+                let ss = stereo_screenshare::stats_snapshot();
+                let br = if cfg.ss_stereo_bitrate_kbps == 0 {
+                    "Native".to_string()
+                } else {
+                    format!("{} kbps", cfg.ss_stereo_bitrate_kbps)
+                };
+                if ss.stream_active {
+                    format!(
+                        "{} · {} kbps live · Gain {:+} dB · W {}%",
+                        if ss.true_stereo { "TRUE STEREO" } else { "STREAMING" },
+                        ss.est_kbps,
+                        cfg.ss_stereo_gain_db,
+                        cfg.ss_stereo_width
+                    )
+                } else {
+                    format!(
+                        "{br} {} · Gain {:+} dB · W {}%",
+                        if cfg.ss_stereo_celt { "CELT" } else { "Opus" },
+                        cfg.ss_stereo_gain_db,
+                        cfg.ss_stereo_width
+                    )
+                }
+            }
+            "better-screenshare" => {
+                let bs = better_screenshare::stats_snapshot();
+                let res = if cfg.bs_res_enabled {
+                    format!("{}x{}", cfg.bs_width, cfg.bs_height)
+                } else {
+                    "Native res".into()
+                };
+                let fps = if cfg.bs_fps_enabled {
+                    format!("{} fps", cfg.bs_fps)
+                } else {
+                    "Native fps".into()
+                };
+                let vbr = if cfg.bs_vbitrate_enabled {
+                    format!("{}k", cfg.bs_vbitrate_kbps)
+                } else {
+                    "Auto br".into()
+                };
+                let hook_lbl = if bs.native_hooks > 0 {
+                    format!("{}/7 live hooks", bs.native_hooks)
+                } else if bs.hook_active {
+                    "CBOR hook".into()
+                } else {
+                    "Waiting MediaCore".into()
+                };
+                format!(
+                    "{hook_lbl} · {res} @ {fps} · {vbr} · {} · {} patched",
+                    cfg.bs_codec.label(),
+                    bs.patched_frames
+                )
+            }
             _ => String::new(),
         };
 
@@ -2656,7 +3229,7 @@ unsafe fn build_plugins_page(
             .child_div(txt(plg.description, p.text_secondary, 12.5, 17.5))
             .child_div(txt(&live_meta, p.text_muted, 11.5, 15.0));
 
-        const CFG_IDS: [&str; 11] = [
+        const CFG_IDS: [&str; 16] = [
             "lc-plg-cfg-0",
             "lc-plg-cfg-1",
             "lc-plg-cfg-2",
@@ -2668,8 +3241,13 @@ unsafe fn build_plugins_page(
             "lc-plg-cfg-8",
             "lc-plg-cfg-9",
             "lc-plg-cfg-10",
+            "lc-plg-cfg-11",
+            "lc-plg-cfg-12",
+            "lc-plg-cfg-13",
+            "lc-plg-cfg-14",
+            "lc-plg-cfg-15",
         ];
-        const TOG_IDS: [&str; 11] = [
+        const TOG_IDS: [&str; 16] = [
             "lc-plg-tog-0",
             "lc-plg-tog-1",
             "lc-plg-tog-2",
@@ -2681,6 +3259,11 @@ unsafe fn build_plugins_page(
             "lc-plg-tog-8",
             "lc-plg-tog-9",
             "lc-plg-tog-10",
+            "lc-plg-tog-11",
+            "lc-plg-tog-12",
+            "lc-plg-tog-13",
+            "lc-plg-tog-14",
+            "lc-plg-tog-15",
         ];
         let btn_cfg_id = CFG_IDS.get(idx).copied().unwrap_or("lc-plg-cfg-0");
         let btn_tog_id = TOG_IDS.get(idx).copied().unwrap_or("lc-plg-tog-0");
@@ -2741,6 +3324,9 @@ unsafe fn build_plugins_page(
                 "silent-call" => build_silent_call_settings_drawer(p, cfg),
                 "follow-user" => build_follow_user_settings_drawer(p, cfg),
                 "proxy" => build_proxy_settings_drawer(p, cfg),
+                "custom-dns" => build_custom_dns_settings_drawer(p, cfg),
+                "stereo-screenshare" => build_stereo_screenshare_settings_drawer(p, cfg),
+                "better-screenshare" => build_better_screenshare_settings_drawer(p, cfg),
                 _ => build_msglog_settings_drawer(
                     p,
                     cfg,
@@ -2890,6 +3476,106 @@ unsafe fn build_stereo_settings_drawer(p: &ThemePalette, cfg: &LeetcordConfig) -
         .border_t(1.0)
         .border_color(p.border);
 
+    if st.legacy_conflict {
+        let warn = Div::new()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(10.0)
+            .w_full()
+            .px(10.0)
+            .py(8.0)
+            .rounded(6.0)
+            .bg(p.surface)
+            .border(1.0)
+            .border_color(p.amber_border)
+            .child_div(
+                Div::new()
+                    .flex_col()
+                    .gap(2.0)
+                    .child_div(txt("Standalone PhoenixStereo DLL Detected", p.amber, 12.5, 17.0))
+                    .child_div(txt(
+                        "phoenix_stereo_hook.dll is already loaded in this Discord process, so Leetcord skipped duplicate audio hooks. Uninstall standalone PhoenixStereo and restart Discord to control stereo here.",
+                        p.text_muted,
+                        11.5,
+                        15.0,
+                    )),
+            )
+            .child_div(micro_chip("CONFLICT", p.amber, p.amber_soft, p.amber_border));
+        panel = panel.child_div(warn);
+    }
+
+    // Voice Call Bitrate Section (live mid-call)
+    let br_title = if cfg.stereo_bitrate_kbps == 0 {
+        format!("Voice Bitrate · Auto (Discord {} kbps)", st.discord_bitrate_kbps)
+    } else {
+        format!(
+            "Voice Bitrate · {} kbps Opus (~{} kbps wire)",
+            cfg.stereo_bitrate_kbps,
+            cfg.stereo_bitrate_kbps + 25
+        )
+    };
+    let br_sub = if st.in_call && st.frame_bytes > 0 {
+        format!(
+            "Live frame: {} B (~{} kbps Opus) · 320 kbps recommended to avoid MTU/jitter dropouts",
+            st.frame_bytes,
+            (st.frame_bytes * 50 * 8) / 1000
+        )
+    } else {
+        "Applied live mid-call. Auto follows Discord's channel slider; 320k avoids 510k MTU/jitter dropouts.".to_string()
+    };
+    panel = panel.child_div(section_title(p, &br_title, Some(&br_sub)));
+
+    let mut br_row = Div::new().flex_row().flex_wrap().items_center().gap(6.0);
+    for &(kbps, lbl, id) in &[
+        (0u32, "Auto (Discord)", "lc-st-br0"),
+        (64, "64k", "lc-st-br1"),
+        (96, "96k", "lc-st-br2"),
+        (128, "128k", "lc-st-br3"),
+        (192, "192k", "lc-st-br4"),
+        (256, "256k", "lc-st-br5"),
+        (320, "320k", "lc-st-br6"),
+        (384, "384k", "lc-st-br7"),
+        (510, "510k", "lc-st-br8"),
+    ] {
+        br_row = br_row.child_button(ManaButton::new(
+            id,
+            lbl,
+            if cfg.stereo_bitrate_kbps == kbps {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Secondary
+            },
+            ButtonSize::Sm,
+            Some(ClickAction {
+                kind: ACT_STEREO_SET_BITRATE,
+                arg: kbps,
+            }),
+        ));
+    }
+    br_row = br_row
+        .child_button(ManaButton::new(
+            "lc-st-brm32",
+            "-32k",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            Some(ClickAction {
+                kind: ACT_STEREO_BITRATE_DELTA,
+                arg: (-32i32) as u32,
+            }),
+        ))
+        .child_button(ManaButton::new(
+            "lc-st-brp32",
+            "+32k",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            Some(ClickAction {
+                kind: ACT_STEREO_BITRATE_DELTA,
+                arg: 32,
+            }),
+        ));
+    panel = panel.child_div(br_row).child_div(divider(p));
+
     // Input Gain Section
     let gain_title = format!(
         "Mic Gain · {:+} dB{}",
@@ -2943,7 +3629,13 @@ unsafe fn build_stereo_settings_drawer(p: &ThemePalette, cfg: &LeetcordConfig) -
         .child_div(section_title(p, "Opus Options", None));
 
     let opts: [(&'static str, &str, &str, bool, u32); 6] = [
-        ("lc-st-cbr", "Constant Bitrate (510 kbps)", "", cfg.stereo_cbr, 0),
+        (
+            "lc-st-cbr",
+            "Constant Bitrate (CBR)",
+            "Lock packet size. When OFF, uses Constrained VBR for stable jitter.",
+            cfg.stereo_cbr,
+            0,
+        ),
         ("lc-st-celt", "Force CELT Mode", "", cfg.stereo_celt, 1),
         ("lc-st-mus", "Music Mode", "", cfg.stereo_music, 2),
         ("lc-st-fb", "Fullband (20 kHz)", "", cfg.stereo_fullband, 3),
@@ -4330,6 +5022,1111 @@ unsafe fn build_proxy_settings_drawer(p: &ThemePalette, cfg: &LeetcordConfig) ->
             }),
         ));
     drawer.child_div(footer)
+}
+
+unsafe fn build_custom_dns_settings_drawer(p: &ThemePalette, cfg: &LeetcordConfig) -> Div {
+    let dns = custom_dns::stats_snapshot();
+    let test_st = custom_dns::test_state_snapshot();
+    let active_srvs = custom_dns::active_servers_summary(cfg);
+
+    let mut drawer = Div::new()
+        .flex_col()
+        .w_full()
+        .gap(12.0)
+        .p(16.0)
+        .bg(p.bg)
+        .border_t(1.0)
+        .border_color(p.border);
+
+    // Provider preset buttons
+    const PROV_IDS: [&str; 6] = [
+        "lc-dns-sb",
+        "lc-dns-q9",
+        "lc-dns-mv",
+        "lc-dns-cf",
+        "lc-dns-gg",
+        "lc-dns-cu",
+    ];
+    let mut prov_btns = Div::new().flex_row().flex_wrap().items_center().gap(6.0);
+    for (i, prov) in DnsProvider::ALL.iter().enumerate() {
+        let selected = cfg.custom_dns_provider == *prov;
+        prov_btns = prov_btns.child_button(ManaButton::new(
+            PROV_IDS[i],
+            prov.label(),
+            if selected {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Secondary
+            },
+            ButtonSize::Sm,
+            Some(ClickAction {
+                kind: ACT_DNS_SET_PROVIDER,
+                arg: i as u32,
+            }),
+        ));
+    }
+    drawer = drawer
+        .child_div(txt("DNS Provider", p.text_secondary, 12.5, 17.0))
+        .child_div(prov_btns);
+
+    // Active resolvers & custom paste box
+    let v4_disp = if cfg.custom_dns_provider == DnsProvider::Custom {
+        let mut parts = Vec::new();
+        if !cfg.custom_dns_v4_primary.is_empty() {
+            parts.push(cfg.custom_dns_v4_primary.as_str());
+        }
+        if !cfg.custom_dns_v4_secondary.is_empty() {
+            parts.push(cfg.custom_dns_v4_secondary.as_str());
+        }
+        if parts.is_empty() {
+            "Not set (paste IPv4 like 1.1.1.1, 1.0.0.1)".to_string()
+        } else {
+            parts.join(", ")
+        }
+    } else {
+        active_srvs.clone()
+    };
+
+    let mut srv_box = Div::new()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(10.0)
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .rounded(8.0)
+        .bg(p.surface)
+        .border(1.0)
+        .border_color(if cfg.custom_dns_enabled {
+            p.emerald_border
+        } else {
+            p.border
+        })
+        .child_div(
+            Div::new()
+                .flex_col()
+                .gap(2.0)
+                .flex_1()
+                .min_w_0()
+                .child_div(txt(
+                    &format!("Active Resolvers ({})", cfg.custom_dns_provider.label()),
+                    p.text_muted,
+                    11.0,
+                    14.0,
+                ))
+                .child_div(txt(&v4_disp, p.text, 13.0, 18.0)),
+        );
+
+    let mut srv_acts = Div::new().flex_row().items_center().gap(6.0).shrink_0();
+    if cfg.custom_dns_provider == DnsProvider::Custom {
+        srv_acts = srv_acts
+            .child_button(ManaButton::new(
+                "lc-dns-pv4",
+                "Paste IPv4",
+                ButtonVariant::Primary,
+                ButtonSize::Sm,
+                Some(ClickAction {
+                    kind: ACT_DNS_PASTE_V4,
+                    arg: 0,
+                }),
+            ))
+            .child_button(ManaButton::new(
+                "lc-dns-pv6",
+                "Paste IPv6",
+                ButtonVariant::Secondary,
+                ButtonSize::Sm,
+                Some(ClickAction {
+                    kind: ACT_DNS_PASTE_V6,
+                    arg: 0,
+                }),
+            ))
+            .child_button(ManaButton::new(
+                "lc-dns-clr",
+                "Clear",
+                ButtonVariant::CriticalSecondary,
+                ButtonSize::Sm,
+                Some(ClickAction {
+                    kind: ACT_DNS_CLEAR_CUSTOM,
+                    arg: 0,
+                }),
+            ));
+    }
+    srv_acts = srv_acts.child_button(ManaButton::new(
+        "lc-dns-test",
+        if test_st.testing { "Testing..." } else { "Test DNS" },
+        ButtonVariant::Secondary,
+        ButtonSize::Sm,
+        Some(ClickAction {
+            kind: ACT_DNS_TEST,
+            arg: 0,
+        }),
+    ));
+    srv_box = srv_box.child_div(srv_acts);
+    drawer = drawer.child_div(srv_box);
+
+    if cfg.custom_dns_provider == DnsProvider::Custom
+        && (!cfg.custom_dns_v6_primary.is_empty() || !cfg.custom_dns_v6_secondary.is_empty())
+    {
+        drawer = drawer.child_div(txt(
+            &format!(
+                "Custom IPv6: {} {}",
+                cfg.custom_dns_v6_primary, cfg.custom_dns_v6_secondary
+            ),
+            p.text_muted,
+            11.5,
+            15.0,
+        ));
+    }
+
+    // Cache TTL presets
+    const TTL_PRESETS: [(u32, &str, &str); 4] = [
+        (5, "5m", "lc-dns-ttl-5"),
+        (15, "15m", "lc-dns-ttl-15"),
+        (30, "30m", "lc-dns-ttl-30"),
+        (60, "60m", "lc-dns-ttl-60"),
+    ];
+    let mut ttl_btns = Div::new().flex_row().items_center().gap(6.0).shrink_0();
+    for (mins, lbl, id) in TTL_PRESETS {
+        ttl_btns = ttl_btns.child_button(ManaButton::new(
+            id,
+            lbl,
+            if cfg.custom_dns_cache_minutes == mins {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Secondary
+            },
+            ButtonSize::Sm,
+            Some(ClickAction {
+                kind: ACT_DNS_SET_TTL,
+                arg: mins,
+            }),
+        ));
+    }
+    ttl_btns = ttl_btns.child_button(ManaButton::new(
+        "lc-dns-cc",
+        "Clear Cache",
+        ButtonVariant::Secondary,
+        ButtonSize::Sm,
+        Some(ClickAction {
+            kind: ACT_DNS_CLEAR_CACHE,
+            arg: 0,
+        }),
+    ));
+    drawer = drawer.child_div(
+        Div::new()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(10.0)
+            .w_full()
+            .child_div(txt("Cache TTL Cap", p.text_secondary, 12.5, 17.0))
+            .child_div(ttl_btns),
+    );
+
+    drawer = drawer.child_div(divider(p)).child_div(open_toggle_row(
+        p,
+        "Fallback to System DNS",
+        "Use Windows DNS if custom resolver times out (disable for strict mode).",
+        cfg.custom_dns_fallback_system,
+        "lc-dns-fb",
+        ClickAction {
+            kind: ACT_DNS_TOGGLE_FALLBACK,
+            arg: 0,
+        },
+    ));
+
+    if !test_st.last_result.is_empty() {
+        let col = match test_st.last_ok {
+            Some(true) => p.emerald,
+            Some(false) => p.rose,
+            None => p.amber,
+        };
+        drawer = drawer.child_div(txt(
+            &format!("Test: {}", test_st.last_result),
+            col,
+            12.0,
+            16.0,
+        ));
+    }
+
+    drawer = drawer.child_div(divider(p));
+    let footer = Div::new()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(10.0)
+        .w_full()
+        .child_div(txt(
+            &format!(
+                "Resolved: {} · Cache hits: {} ({} entries) · Fallbacks: {} · Failed: {}",
+                dns.resolved_count,
+                dns.cache_hit_count,
+                dns.cache_entries,
+                dns.fallback_count,
+                dns.failed_count
+            ),
+            p.text_secondary,
+            12.0,
+            16.0,
+        ))
+        .child_button(ManaButton::new(
+            "lc-dns-reconn",
+            "Reconnect",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            Some(ClickAction {
+                kind: ACT_DNS_RECONNECT,
+                arg: 0,
+            }),
+        ));
+    drawer.child_div(footer)
+}
+
+unsafe fn build_stereo_screenshare_settings_drawer(p: &ThemePalette, cfg: &LeetcordConfig) -> Div {
+    let ss = stereo_screenshare::stats_snapshot();
+
+    let mut drawer = Div::new()
+        .flex_col()
+        .w_full()
+        .gap(12.0)
+        .p(16.0)
+        .bg(p.bg)
+        .border_t(1.0)
+        .border_color(p.border);
+
+    // Compact Live Stream Status Row
+    let (badge_txt, badge_fg, badge_bg, badge_bd) = if ss.stream_active {
+        if ss.true_stereo {
+            ("TRUE STEREO", p.emerald, p.emerald_soft, p.emerald_border)
+        } else {
+            ("STREAMING", p.accent, p.accent_soft, p.accent_border)
+        }
+    } else {
+        ("IDLE", p.text_muted, p.surface, p.border)
+    };
+
+    let status_bar = Div::new()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(10.0)
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .rounded(8.0)
+        .bg(p.surface)
+        .border(1.0)
+        .border_color(if ss.stream_active && ss.true_stereo {
+            p.emerald_border
+        } else {
+            p.border
+        })
+        .child_div(
+            Div::new()
+                .flex_row()
+                .items_center()
+                .gap(8.0)
+                .child_div(micro_chip(badge_txt, badge_fg, badge_bg, badge_bd))
+                .child_div(txt(
+                    &if ss.stream_active {
+                        format!(
+                            "48 kHz 2ch · ~{} kbps · Gain {:+} dB · Width {}%",
+                            ss.est_kbps, cfg.ss_stereo_gain_db, cfg.ss_stereo_width
+                        )
+                    } else {
+                        "Start a screen share to apply stereo audio live.".to_string()
+                    },
+                    p.text_secondary,
+                    12.0,
+                    16.0,
+                )),
+        )
+        .child_button(ManaButton::new(
+            "lc-ss-tone",
+            if ss.tone_active { "Playing..." } else { "Test L/R" },
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            Some(ClickAction {
+                kind: ACT_SS_TEST_TONE,
+                arg: 0,
+            }),
+        ));
+    drawer = drawer.child_div(status_bar);
+
+    // Quality Presets
+    const PRESET_IDS: [&str; 3] = ["lc-ss-p0", "lc-ss-p1", "lc-ss-p2"];
+    let mut preset_btns = Div::new().flex_row().flex_wrap().items_center().gap(6.0);
+    for (i, preset) in stereo_screenshare::ScreensharePreset::ALL.iter().enumerate() {
+        preset_btns = preset_btns.child_button(ManaButton::new(
+            PRESET_IDS[i],
+            preset.label(),
+            if preset.matches(cfg) {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Secondary
+            },
+            ButtonSize::Sm,
+            Some(ClickAction {
+                kind: ACT_SS_SET_PRESET,
+                arg: i as u32,
+            }),
+        ));
+    }
+    drawer = drawer.child_div(
+        Div::new()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(10.0)
+            .w_full()
+            .child_div(txt("Quality Preset", p.text_secondary, 12.5, 17.0))
+            .child_div(preset_btns),
+    );
+
+    // Bitrate Selector
+    const BR_IDS: [&str; 6] = [
+        "lc-ss-br-0",
+        "lc-ss-br-128",
+        "lc-ss-br-192",
+        "lc-ss-br-256",
+        "lc-ss-br-320",
+        "lc-ss-br-510",
+    ];
+    let mut br_btns = Div::new().flex_row().flex_wrap().items_center().gap(6.0);
+    for (i, &kbps) in stereo_screenshare::BITRATE_PRESETS.iter().enumerate() {
+        let lbl = if kbps == 0 {
+            "Native".to_string()
+        } else {
+            format!("{kbps}k")
+        };
+        br_btns = br_btns.child_button(ManaButton::new(
+            BR_IDS[i],
+            &lbl,
+            if cfg.ss_stereo_bitrate_kbps == kbps {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Secondary
+            },
+            ButtonSize::Sm,
+            Some(ClickAction {
+                kind: ACT_SS_SET_BITRATE,
+                arg: kbps,
+            }),
+        ));
+    }
+    drawer = drawer.child_div(
+        Div::new()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(10.0)
+            .w_full()
+            .child_div(txt("Bitrate", p.text_secondary, 12.5, 17.0))
+            .child_div(br_btns),
+    );
+
+    drawer = drawer.child_div(divider(p));
+
+    // Stream Gain Trim (-6..+12 dB, soft-limited)
+    let gain_row = Div::new()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(10.0)
+        .w_full()
+        .child_div(
+            Div::new()
+                .flex_col()
+                .gap(2.0)
+                .child_div(txt("Stream Gain", p.text, 12.5, 17.0))
+                .child_div(txt("Soft-limited output boost (-6 to +12 dB).", p.text_muted, 11.5, 15.0)),
+        )
+        .child_div(
+            Div::new()
+                .flex_row()
+                .items_center()
+                .gap(6.0)
+                .shrink_0()
+                .child_button(ManaButton::new(
+                    "lc-ss-gm3",
+                    "-3 dB",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    Some(ClickAction { kind: ACT_SS_GAIN_DELTA, arg: (-3i32) as u32 }),
+                ))
+                .child_button(ManaButton::new(
+                    "lc-ss-gm1",
+                    "-1",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    Some(ClickAction { kind: ACT_SS_GAIN_DELTA, arg: (-1i32) as u32 }),
+                ))
+                .child_div(micro_chip(
+                    &format!("{:+} dB", cfg.ss_stereo_gain_db),
+                    p.text,
+                    p.surface,
+                    p.border,
+                ))
+                .child_button(ManaButton::new(
+                    "lc-ss-gp1",
+                    "+1",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    Some(ClickAction { kind: ACT_SS_GAIN_DELTA, arg: 1 }),
+                ))
+                .child_button(ManaButton::new(
+                    "lc-ss-gp3",
+                    "+3 dB",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    Some(ClickAction { kind: ACT_SS_GAIN_DELTA, arg: 3 }),
+                )),
+        );
+    drawer = drawer.child_div(gain_row);
+
+    // Stereo Width (50%..150%)
+    let width_row = Div::new()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(10.0)
+        .w_full()
+        .child_div(
+            Div::new()
+                .flex_col()
+                .gap(2.0)
+                .child_div(txt("Stereo Width", p.text, 12.5, 17.0))
+                .child_div(txt("Mid/Side separation (100% = untouched).", p.text_muted, 11.5, 15.0)),
+        )
+        .child_div(
+            Div::new()
+                .flex_row()
+                .items_center()
+                .gap(6.0)
+                .shrink_0()
+                .child_button(ManaButton::new(
+                    "lc-ss-wm",
+                    "-10%",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    Some(ClickAction { kind: ACT_SS_WIDTH_DELTA, arg: (-10i32) as u32 }),
+                ))
+                .child_div(micro_chip(
+                    &format!("{}%", cfg.ss_stereo_width),
+                    p.text,
+                    p.surface,
+                    p.border,
+                ))
+                .child_button(ManaButton::new(
+                    "lc-ss-wp",
+                    "+10%",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    Some(ClickAction { kind: ACT_SS_WIDTH_DELTA, arg: 10 }),
+                )),
+        );
+    drawer = drawer.child_div(width_row).child_div(divider(p));
+
+    // Codec Option Chips
+    const CTL_CHIPS: [(u32, &str, &str); 6] = [
+        (0, "lc-ss-c0", "CBR"),
+        (1, "lc-ss-c1", "CELT Only"),
+        (2, "lc-ss-c2", "Music Signal"),
+        (3, "lc-ss-c3", "Fullband"),
+        (4, "lc-ss-c4", "Disable DTX"),
+        (5, "lc-ss-c5", "Disable FEC"),
+    ];
+    let mut ctl_row = Div::new().flex_row().flex_wrap().items_center().gap(6.0);
+    for (flag_idx, id, lbl) in CTL_CHIPS {
+        let on = match flag_idx {
+            0 => cfg.ss_stereo_cbr,
+            1 => cfg.ss_stereo_celt,
+            2 => cfg.ss_stereo_music,
+            3 => cfg.ss_stereo_fullband,
+            4 => cfg.ss_stereo_disable_dtx,
+            _ => cfg.ss_stereo_disable_fec,
+        };
+        ctl_row = ctl_row.child_button(ManaButton::new(
+            id,
+            lbl,
+            if on {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Secondary
+            },
+            ButtonSize::Sm,
+            Some(ClickAction {
+                kind: ACT_SS_TOGGLE_FLAG,
+                arg: flag_idx,
+            }),
+        ));
+    }
+    drawer
+        .child_div(txt("Opus Codec Options", p.text_secondary, 12.0, 16.0))
+        .child_div(ctl_row)
+}
+
+unsafe fn build_better_screenshare_settings_drawer(p: &ThemePalette, cfg: &LeetcordConfig) -> Div {
+    let bs = better_screenshare::stats_snapshot();
+    let audio_sources = better_screenshare::cached_audio_sources();
+
+    let mut drawer = Div::new()
+        .flex_col()
+        .w_full()
+        .gap(12.0)
+        .p(16.0)
+        .bg(p.bg)
+        .border_t(1.0)
+        .border_color(p.border);
+
+    // ── Dev Lab Telemetry Banner ──────────────────────────────────────────────
+    let any_hook = bs.native_hooks > 0 || bs.hook_active;
+    let (badge_txt, badge_fg, badge_bg, badge_bd) = if any_hook {
+        ("DEV LAB · HOOKED", p.emerald, p.emerald_soft, p.emerald_border)
+    } else {
+        ("DEV LAB · WAITING", p.amber, p.amber_soft, p.amber_border)
+    };
+    let banner = Div::new()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(10.0)
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .rounded(8.0)
+        .bg(p.surface)
+        .border(1.0)
+        .border_color(if any_hook { p.emerald_border } else { p.amber_border })
+        .child_div(
+            Div::new()
+                .flex_row()
+                .items_center()
+                .flex_wrap()
+                .gap(8.0)
+                .flex_1()
+                .min_w_0()
+                .child_div(micro_chip(badge_txt, badge_fg, badge_bg, badge_bd))
+                .child_div(txt(
+                    &format!(
+                        "{}/7 native{} · {} seen · {} patched · {} audio",
+                        bs.native_hooks,
+                        if bs.hook_active { "+CBOR" } else { "" },
+                        bs.frames_seen,
+                        bs.patched_frames,
+                        bs.audio_br_applied
+                    ),
+                    p.text_secondary,
+                    12.0,
+                    16.0,
+                )),
+        )
+        .child_div(
+            Div::new()
+                .flex_row()
+                .items_center()
+                .gap(6.0)
+                .shrink_0()
+                .child_button(ManaButton::new(
+                    "lc-bs-vlog",
+                    if cfg.bs_dev_verbose_log { "Log: ON" } else { "Log: OFF" },
+                    if cfg.bs_dev_verbose_log { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+                    ButtonSize::Sm,
+                    Some(ClickAction { kind: ACT_BS_TOGGLE_OPT, arg: 8 }),
+                ))
+                .child_button(ManaButton::new(
+                    "lc-bs-dump",
+                    "Dump Log",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    Some(ClickAction { kind: ACT_BS_DUMP_LOG, arg: 0 }),
+                ))
+                .child_button(ManaButton::new(
+                    "lc-bs-clr",
+                    "Clear",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    Some(ClickAction { kind: ACT_BS_CLEAR_TRACE, arg: 0 }),
+                )),
+        );
+    drawer = drawer.child_div(banner);
+
+    // ── Quick Presets ─────────────────────────────────────────────────────────
+    const PRESET_IDS: [&str; 6] = [
+        "lc-bs-p0", "lc-bs-p1", "lc-bs-p2", "lc-bs-p3", "lc-bs-p4", "lc-bs-p5",
+    ];
+    let mut preset_btns = Div::new().flex_row().flex_wrap().items_center().gap(6.0);
+    for (i, pr) in better_screenshare::BetterScreensharePreset::ALL.iter().enumerate() {
+        preset_btns = preset_btns.child_button(ManaButton::new(
+            PRESET_IDS[i],
+            pr.label(),
+            if pr.matches(cfg) { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_SET_PRESET, arg: i as u32 }),
+        ));
+    }
+    drawer = drawer
+        .child_div(txt("Presets", p.text_secondary, 12.5, 17.0))
+        .child_div(preset_btns)
+        .child_div(divider(p));
+
+    // ── Resolution ────────────────────────────────────────────────────────────
+    const RES_IDS: [&str; 4] = ["lc-bs-r0", "lc-bs-r1", "lc-bs-r2", "lc-bs-r3"];
+    let mut res_btns = Div::new().flex_row().flex_wrap().items_center().gap(6.0);
+    res_btns = res_btns.child_button(ManaButton::new(
+        "lc-bs-res-on",
+        if cfg.bs_res_enabled { "ON" } else { "OFF" },
+        if cfg.bs_res_enabled { ButtonVariant::Primary } else { ButtonVariant::CriticalSecondary },
+        ButtonSize::Sm,
+        Some(ClickAction { kind: ACT_BS_TOGGLE_OPT, arg: 0 }),
+    ));
+    for (i, &(w, h, lbl)) in better_screenshare::RES_PRESETS.iter().enumerate() {
+        let sel = cfg.bs_res_enabled && cfg.bs_width == w && cfg.bs_height == h;
+        res_btns = res_btns.child_button(ManaButton::new(
+            RES_IDS[i],
+            lbl,
+            if sel { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_SET_RES, arg: i as u32 }),
+        ));
+    }
+    let res_steppers = Div::new()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(6.0)
+        .child_button(ManaButton::new(
+            "lc-bs-wm",
+            "W -160",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_WIDTH_DELTA, arg: (-160i32) as u32 }),
+        ))
+        .child_button(ManaButton::new(
+            "lc-bs-wp",
+            "W +160",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_WIDTH_DELTA, arg: 160 }),
+        ))
+        .child_div(micro_chip(
+            &format!("{} × {}", cfg.bs_width, cfg.bs_height),
+            p.text,
+            p.surface,
+            p.border,
+        ))
+        .child_button(ManaButton::new(
+            "lc-bs-hm",
+            "H -90",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_HEIGHT_DELTA, arg: (-90i32) as u32 }),
+        ))
+        .child_button(ManaButton::new(
+            "lc-bs-hp",
+            "H +90",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_HEIGHT_DELTA, arg: 90 }),
+        ));
+    drawer = drawer
+        .child_div(txt("Custom Resolution", p.text, 12.5, 17.0))
+        .child_div(res_btns)
+        .child_div(res_steppers);
+
+    // ── Framerate (up to 240 fps) ─────────────────────────────────────────────
+    const FPS_IDS: [&str; 7] = [
+        "lc-bs-f0", "lc-bs-f1", "lc-bs-f2", "lc-bs-f3", "lc-bs-f4", "lc-bs-f5", "lc-bs-f6",
+    ];
+    let mut fps_btns = Div::new().flex_row().flex_wrap().items_center().gap(6.0);
+    fps_btns = fps_btns.child_button(ManaButton::new(
+        "lc-bs-fps-on",
+        if cfg.bs_fps_enabled { "ON" } else { "OFF" },
+        if cfg.bs_fps_enabled { ButtonVariant::Primary } else { ButtonVariant::CriticalSecondary },
+        ButtonSize::Sm,
+        Some(ClickAction { kind: ACT_BS_TOGGLE_OPT, arg: 1 }),
+    ));
+    for (i, &fps) in better_screenshare::FPS_PRESETS.iter().enumerate() {
+        let sel = cfg.bs_fps_enabled && cfg.bs_fps == fps;
+        fps_btns = fps_btns.child_button(ManaButton::new(
+            FPS_IDS[i],
+            &format!("{fps}"),
+            if sel { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_SET_FPS, arg: fps }),
+        ));
+    }
+    fps_btns = fps_btns
+        .child_button(ManaButton::new(
+            "lc-bs-fm",
+            "-15",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_FPS_DELTA, arg: (-15i32) as u32 }),
+        ))
+        .child_div(micro_chip(
+            &format!("{} fps", cfg.bs_fps),
+            p.text,
+            p.surface,
+            p.border,
+        ))
+        .child_button(ManaButton::new(
+            "lc-bs-fp",
+            "+15",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_FPS_DELTA, arg: 15 }),
+        ));
+    drawer = drawer
+        .child_div(txt("Custom Framerate (15 – 240 fps)", p.text, 12.5, 17.0))
+        .child_div(fps_btns);
+
+    // ── Video Bitrate ─────────────────────────────────────────────────────────
+    const VBR_IDS: [&str; 6] = [
+        "lc-bs-vb0", "lc-bs-vb1", "lc-bs-vb2", "lc-bs-vb3", "lc-bs-vb4", "lc-bs-vb5",
+    ];
+    let mut vbr_btns = Div::new().flex_row().flex_wrap().items_center().gap(6.0);
+    vbr_btns = vbr_btns.child_button(ManaButton::new(
+        "lc-bs-vbr-on",
+        if cfg.bs_vbitrate_enabled { "ON" } else { "OFF" },
+        if cfg.bs_vbitrate_enabled { ButtonVariant::Primary } else { ButtonVariant::CriticalSecondary },
+        ButtonSize::Sm,
+        Some(ClickAction { kind: ACT_BS_TOGGLE_OPT, arg: 2 }),
+    ));
+    for (i, &kbps) in better_screenshare::VBITRATE_PRESETS_KBPS.iter().enumerate() {
+        let sel = cfg.bs_vbitrate_enabled && cfg.bs_vbitrate_kbps == kbps;
+        let lbl = if kbps % 1000 == 0 {
+            format!("{}M", kbps / 1000)
+        } else {
+            format!("{:.1}M", kbps as f32 / 1000.0)
+        };
+        vbr_btns = vbr_btns.child_button(ManaButton::new(
+            VBR_IDS[i],
+            &lbl,
+            if sel { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_SET_VBITRATE, arg: kbps }),
+        ));
+    }
+    vbr_btns = vbr_btns
+        .child_button(ManaButton::new(
+            "lc-bs-vbm",
+            "-500k",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_VBITRATE_DELTA, arg: (-500i32) as u32 }),
+        ))
+        .child_div(micro_chip(
+            &format!("{} kbps", cfg.bs_vbitrate_kbps),
+            p.text,
+            p.surface,
+            p.border,
+        ))
+        .child_button(ManaButton::new(
+            "lc-bs-vbp",
+            "+500k",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_VBITRATE_DELTA, arg: 500 }),
+        ));
+    drawer = drawer
+        .child_div(txt("Video Bitrate (Discord SFU typically caps ~10 Mbps)", p.text, 12.5, 17.0))
+        .child_div(vbr_btns)
+        .child_div(divider(p));
+
+    // ── Audio Bitrate (Disabled automatically if Stereo Screenshare Audio is ON) ──
+    if cfg.ss_stereo_enabled {
+        let locked_row = Div::new()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(10.0)
+            .w_full()
+            .px(10.0)
+            .py(8.0)
+            .rounded(6.0)
+            .bg(p.surface)
+            .border(1.0)
+            .border_color(p.amber_border)
+            .child_div(
+                Div::new()
+                    .flex_col()
+                    .gap(2.0)
+                    .child_div(txt("Audio Bitrate", p.text_muted, 12.5, 17.0))
+                    .child_div(txt(
+                        "Disabled while Stereo Screenshare Audio is enabled (turn it off to override audio bitrate here).",
+                        p.text_muted,
+                        11.5,
+                        15.0,
+                    )),
+            )
+            .child_div(micro_chip(
+                "MANAGED BY STEREO SCREENSHARE",
+                p.amber,
+                p.amber_soft,
+                p.amber_border,
+            ));
+        drawer = drawer.child_div(locked_row);
+    } else {
+        const ABR_IDS: [&str; 6] = [
+            "lc-bs-ab0", "lc-bs-ab1", "lc-bs-ab2", "lc-bs-ab3", "lc-bs-ab4", "lc-bs-ab5",
+        ];
+        let mut abr_btns = Div::new().flex_row().flex_wrap().items_center().gap(6.0);
+        abr_btns = abr_btns.child_button(ManaButton::new(
+            "lc-bs-abr-on",
+            if cfg.bs_abitrate_enabled { "ON" } else { "OFF" },
+            if cfg.bs_abitrate_enabled { ButtonVariant::Primary } else { ButtonVariant::CriticalSecondary },
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_TOGGLE_OPT, arg: 3 }),
+        ));
+        for (i, &kbps) in better_screenshare::ABITRATE_PRESETS_KBPS.iter().enumerate() {
+            let sel = cfg.bs_abitrate_enabled && cfg.bs_abitrate_kbps == kbps;
+            abr_btns = abr_btns.child_button(ManaButton::new(
+                ABR_IDS[i],
+                &format!("{kbps}k"),
+                if sel { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+                ButtonSize::Sm,
+                Some(ClickAction { kind: ACT_BS_SET_ABITRATE, arg: kbps }),
+            ));
+        }
+        drawer = drawer
+            .child_div(txt(
+                &format!("Audio Bitrate (M7 applied {}×)", bs.audio_br_applied),
+                p.text,
+                12.5,
+                17.0,
+            ))
+            .child_div(abr_btns);
+    }
+
+    drawer = drawer.child_div(divider(p));
+
+    // ── Video Codec ───────────────────────────────────────────────────────────
+    const CODEC_IDS: [&str; 6] = [
+        "lc-bs-c0", "lc-bs-c1", "lc-bs-c2", "lc-bs-c3", "lc-bs-c4", "lc-bs-c5",
+    ];
+    let mut codec_btns = Div::new().flex_row().flex_wrap().items_center().gap(6.0);
+    for (i, &c) in VideoCodec::ALL.iter().enumerate() {
+        codec_btns = codec_btns.child_button(ManaButton::new(
+            CODEC_IDS[i],
+            c.label(),
+            if cfg.bs_codec == c { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_SET_CODEC, arg: c as u32 }),
+        ));
+    }
+    drawer = drawer.child_div(
+        Div::new()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(10.0)
+            .w_full()
+            .child_div(txt("Video Codec", p.text, 12.5, 17.0))
+            .child_div(codec_btns),
+    );
+
+    // ── Keyframe Interval ─────────────────────────────────────────────────────
+    const KF_IDS: [&str; 6] = [
+        "lc-bs-kf0", "lc-bs-kf1", "lc-bs-kf2", "lc-bs-kf3", "lc-bs-kf4", "lc-bs-kf5",
+    ];
+    let mut kf_btns = Div::new().flex_row().flex_wrap().items_center().gap(6.0);
+    kf_btns = kf_btns.child_button(ManaButton::new(
+        "lc-bs-kf-on",
+        if cfg.bs_keyframe_enabled { "ON" } else { "OFF" },
+        if cfg.bs_keyframe_enabled { ButtonVariant::Primary } else { ButtonVariant::CriticalSecondary },
+        ButtonSize::Sm,
+        Some(ClickAction { kind: ACT_BS_TOGGLE_OPT, arg: 4 }),
+    ));
+    for (i, &ms) in better_screenshare::KEYFRAME_PRESETS_MS.iter().enumerate() {
+        let lbl = if ms == 0 {
+            "Auto".to_string()
+        } else {
+            format!("{}s", ms / 1000)
+        };
+        let sel = cfg.bs_keyframe_enabled && cfg.bs_keyframe_ms == ms;
+        kf_btns = kf_btns.child_button(ManaButton::new(
+            KF_IDS[i],
+            &lbl,
+            if sel { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_SET_KEYFRAME, arg: ms }),
+        ));
+    }
+    drawer = drawer.child_div(
+        Div::new()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(10.0)
+            .w_full()
+            .child_div(txt("Keyframe Interval", p.text, 12.5, 17.0))
+            .child_div(kf_btns),
+    );
+
+    // ── HDR Capture ───────────────────────────────────────────────────────────
+    drawer = drawer.child_div(open_toggle_row(
+        p,
+        "HDR Capture",
+        "Forces `hdr_capture_mode = always` on screen capture settings (requires HDR display & HEVC/AV1).",
+        cfg.bs_hdr_enabled,
+        "lc-bs-hdr",
+        ClickAction { kind: ACT_BS_TOGGLE_OPT, arg: 5 },
+    ));
+
+    drawer = drawer.child_div(divider(p));
+
+    // ── Audio Source Override ─────────────────────────────────────────────────
+    let asrc_hdr = Div::new()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(10.0)
+        .w_full()
+        .child_div(
+            Div::new()
+                .flex_col()
+                .gap(2.0)
+                .child_div(txt("Audio Source Override", p.text, 12.5, 17.0))
+                .child_div(txt(
+                    &if cfg.bs_audio_src_enabled && cfg.bs_audio_src_pid != 0 {
+                        format!(
+                            "Active PID {} · Loopback: {}",
+                            cfg.bs_audio_src_pid,
+                            if cfg.bs_audio_loopback { "ON" } else { "OFF" }
+                        )
+                    } else {
+                        "Default (captures shared window/screen audio).".to_string()
+                    },
+                    p.text_muted,
+                    11.5,
+                    15.0,
+                )),
+        )
+        .child_div(
+            Div::new()
+                .flex_row()
+                .items_center()
+                .gap(6.0)
+                .shrink_0()
+                .child_button(ManaButton::new(
+                    "lc-bs-as-on",
+                    if cfg.bs_audio_src_enabled { "ON" } else { "OFF" },
+                    if cfg.bs_audio_src_enabled { ButtonVariant::Primary } else { ButtonVariant::CriticalSecondary },
+                    ButtonSize::Sm,
+                    Some(ClickAction { kind: ACT_BS_TOGGLE_OPT, arg: 6 }),
+                ))
+                .child_button(ManaButton::new(
+                    "lc-bs-as-lb",
+                    if cfg.bs_audio_loopback { "Loopback: ON" } else { "Loopback: OFF" },
+                    if cfg.bs_audio_loopback { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+                    ButtonSize::Sm,
+                    Some(ClickAction { kind: ACT_BS_TOGGLE_OPT, arg: 7 }),
+                ))
+                .child_button(ManaButton::new(
+                    "lc-bs-as-ref",
+                    "Refresh",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    Some(ClickAction { kind: ACT_BS_REFRESH_AUDIO_SRC, arg: 0 }),
+                ))
+                .child_button(ManaButton::new(
+                    "lc-bs-as-def",
+                    "Default",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    Some(ClickAction { kind: ACT_BS_SET_AUDIO_PID, arg: 0 }),
+                )),
+        );
+    drawer = drawer.child_div(asrc_hdr);
+
+    const APP_IDS: [&str; 8] = [
+        "lc-bs-a0", "lc-bs-a1", "lc-bs-a2", "lc-bs-a3",
+        "lc-bs-a4", "lc-bs-a5", "lc-bs-a6", "lc-bs-a7",
+    ];
+    let mut app_row = Div::new().flex_row().flex_wrap().w_full().items_center().gap(6.0);
+    for (i, src) in audio_sources.iter().take(8).enumerate() {
+        let sel = cfg.bs_audio_src_enabled && cfg.bs_audio_src_pid == src.pid;
+        app_row = app_row.child_button(ManaButton::new(
+            APP_IDS[i],
+            &format!("{} ({})", src.label, src.pid),
+            if sel { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_SET_AUDIO_PID, arg: src.pid }),
+        ));
+    }
+    if !audio_sources.is_empty() {
+        drawer = drawer.child_div(app_row);
+    }
+
+    drawer = drawer.child_div(divider(p));
+
+    // ── Dev Lab Method Switchboard (M1..M7) ───────────────────────────────────
+    const METH_IDS: [&str; 7] = [
+        "lc-bs-m1", "lc-bs-m2", "lc-bs-m3", "lc-bs-m4", "lc-bs-m5", "lc-bs-m6", "lc-bs-m7",
+    ];
+    let mut meth_row = Div::new().flex_row().flex_wrap().w_full().items_center().gap(6.0);
+    for (i, &(bit, tag, name)) in better_screenshare::METHOD_LIST.iter().enumerate() {
+        let on = (cfg.bs_dev_methods_mask & bit) != 0;
+        meth_row = meth_row.child_button(ManaButton::new(
+            METH_IDS[i],
+            &format!("{tag} {name}"),
+            if on { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+            ButtonSize::Sm,
+            Some(ClickAction { kind: ACT_BS_TOGGLE_METHOD, arg: bit }),
+        ));
+    }
+    drawer = drawer
+        .child_div(txt("Dev Lab Methods Switchboard", p.text_secondary, 12.0, 16.0))
+        .child_div(meth_row);
+
+    // ── Live MediaCore Trace ──────────────────────────────────────────────────
+    let mut trace_box = Div::new()
+        .flex_col()
+        .w_full()
+        .gap(4.0)
+        .p(10.0)
+        .rounded(6.0)
+        .bg(p.surface)
+        .border(1.0)
+        .border_color(p.border)
+        .child_div(txt(
+            &if bs.last_op.is_empty() {
+                "Live MediaCore Trace (start a screen share to inspect calls)".to_string()
+            } else {
+                format!("Live MediaCore Trace · Last op: {}", bs.last_op)
+            },
+            p.text_secondary,
+            11.5,
+            15.0,
+        ));
+    if bs.recent_trace.is_empty() {
+        trace_box = trace_box.child_div(txt(
+            "No watched video/capture calls captured yet.",
+            p.text_muted,
+            11.0,
+            14.0,
+        ));
+    } else {
+        for line in bs.recent_trace.iter().take(6) {
+            let trimmed = if line.chars().count() > 115 {
+                let mut s: String = line.chars().take(114).collect();
+                s.push('…');
+                s
+            } else {
+                line.clone()
+            };
+            let col = if trimmed.starts_with("PATCH") {
+                p.emerald
+            } else {
+                p.text_muted
+            };
+            trace_box = trace_box.child_div(txt(&trimmed, col, 11.0, 14.5));
+        }
+    }
+
+    drawer.child_div(trace_box)
 }
 
 // ============================================================================
