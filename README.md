@@ -2,45 +2,43 @@
 
 # Leetcord
 
-Client mod for Discord Project Phoenix (Windows x64).
+Discord Project Phoenix client mod for Windows x64.
 
-[![Status](https://img.shields.io/badge/status-in%20development-f59e0b?style=flat-square)](#)
+[![Release](https://img.shields.io/github/v/release/99f9/leetcord?style=flat-square&color=5865f2)](https://github.com/99f9/leetcord/releases/latest)
 [![Platform](https://img.shields.io/badge/Windows-x64-1f2233?style=flat-square&logo=windows&logoColor=7aa2f7)](#)
 [![Author](https://img.shields.io/badge/by-99f9-1f2233?style=flat-square&logo=github&logoColor=f7768e)](https://github.com/99f9)
 
+Supports **Stable**, **Canary**, **PTB**, and **Legacy Beta**.
+
 </div>
-
-> Still in development.
-
-Adds a **Leetcord** tab directly inside Discord Phoenix's User Settings at runtime (no files patched on disk).
-
-Tested on Discord Phoenix `2.0.35785.0` (Stable), `2.0.36292.0` (Canary), and Beta `0.1.0.2208`.
 
 ## Plugins
 
-| Plugin | Status | Description |
-|---|---|---|
-| **Phoenix Stereo** | Working | 510 kbps stereo mic with full DSP suite, true stereo Mic Test, and stereo Ogg/Opus Voice Messages |
-| **Message Logger** | Working | Keeps deleted and edited messages visible locally |
-| **Fake Mute & Deafen** | Working | Appear muted/deafened while still talking and hearing |
-| **Follow User** | Working | Auto-follow a selected user across voice channels |
-| **Silent Typing** | Working | Hide your typing indicator |
-| **Silent Call** | Working | Start calls without ringing other participants |
-| **No Telemetry** | Working | Block Discord analytics, metrics, and Sentry |
-| **Platform Spoofer** | Working | Spoof your platform live (Web, Mobile, Console, VR) |
-| **Proxy** | Working | Route all Discord traffic through an HTTP/HTTPS/SOCKS4/SOCKS5 proxy |
+| Plugin | Description |
+|---|---|
+| **Phoenix Stereo** | 510 kbps stereo mic with DSP, stereo Mic Test, and stereo Voice Messages |
+| **Message Logger** | Keeps deleted and edited messages visible locally with edit diffs |
+| **Fake Mute & Deafen** | Show as muted/deafened to others while still talking and hearing |
+| **Follow User** | Auto-follow a user across voice channels |
+| **Silent Typing** | Hide your typing indicator |
+| **Silent Call** | Start DM/Group calls without ringing others |
+| **No Telemetry** | Block Discord analytics, metrics, and Sentry |
+| **Platform Spoofer** | Spoof your platform live (Web, Mobile, Console, VR) |
+| **Proxy** | Route Discord traffic through an HTTP/HTTPS/SOCKS4/SOCKS5 proxy |
 
-Also supports custom native `.dll` plugins (`sdk/`, zero dependencies) with shadow-copy hot-reload in `%LOCALAPPDATA%\Leetcord\plugins\`.
+Custom native `.dll` plugins are supported via [`sdk/`](sdk/) and hot-reloaded from `%LOCALAPPDATA%\Leetcord\plugins\`.
 
 ## Install
 
-**From Releases**: download **`LeetcordSetup.exe`** from [Releases](https://github.com/99f9/leetcord/releases/latest) and run it.
+1. Download and run **[LeetcordSetup.exe](https://github.com/99f9/leetcord/releases/latest)**.
+2. Select your Discord Phoenix build(s) and click **Install**.
+3. Open Discord and go to **Settings -> Leetcord**.
 
-The installer automatically downloads the latest `leetcord.exe` and `leetcord_hook.dll` from the latest GitHub Release, installs them to `%LOCALAPPDATA%\Leetcord`, registers silent auto-start with Windows, and starts the background watcher. Re-run `LeetcordSetup.exe` anytime to **Install**, **Update**, change target Discord Phoenix builds, or **Remove**.
+Re-run `LeetcordSetup.exe` anytime to update, change target builds, or uninstall.
 
-Open Discord Phoenix and go to **Settings -> Leetcord**.
+## Build from Source
 
-**From source** (requires [Rust](https://rustup.rs)):
+Requires [Rust](https://rustup.rs):
 
 ```powershell
 git clone https://github.com/99f9/leetcord.git
@@ -50,21 +48,17 @@ cargo build --release --workspace
 ```
 
 <details>
-<summary><strong>Stereo Mic Setup</strong> (for Phoenix Stereo)</summary>
+<summary><strong>Stereo Mic Setup</strong> (Phoenix Stereo)</summary>
 
-1. **Windows Sound Settings** (`mmsys.cpl` -> Recording -> your mic -> Properties -> Advanced): set **2 channel, 48000 Hz** and turn off **Audio Enhancements**.
-2. **Discord Settings -> Voice & Video**: set Input Profile to **Custom**, disable **Noise Suppression**, **Echo Cancellation**, **AGC**, and **Auto Input Sensitivity**, and enable **Bypass System Audio Input Processing**.
+1. **Windows Sound** (`mmsys.cpl` -> Recording -> your mic -> Properties -> Advanced): set **2 channel, 48000 Hz** and disable **Audio Enhancements**.
+2. **Discord -> Voice & Video**: set Input Profile to **Custom**, disable **Noise Suppression**, **Echo Cancellation**, **AGC**, and **Auto Input Sensitivity**, and enable **Bypass System Audio Input Processing**.
 
 </details>
 
 <details>
-<summary><strong>CLI & Manual Build</strong></summary>
+<summary><strong>CLI Flags</strong> (<code>leetcord.exe</code>)</summary>
 
-```powershell
-cargo build --release --workspace
-```
-
-Flags for `leetcord.exe`: `--watch` (auto-attach saved/selected builds), `--channels <list>` (`stable,canary,ptb,beta,all`), `--stable-only`, `--all-channels`, `--console` (show logs), `--discord <path>`, `--verify [path]`, `--check-update`, `-V`.
+`--watch`, `--channels <stable,canary,ptb,beta,all>`, `--stable-only`, `--all-channels`, `--console`, `--discord <path>`, `--verify [path]`, `--check-update`, `-V`
 
 </details>
 
