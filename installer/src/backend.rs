@@ -1149,45 +1149,6 @@ fn download_from_github_releases() -> Result<(PathBuf, PathBuf, String), String>
             if let (Some(eu), Some(du)) = (exe_url, dll_url) {
                 return download_direct_pair(eu, du, &stage_dir, format!("GitHub {tag}"));
             }
-
-            // Backwards-compatible fallback: .zip release asset
-            if let Some(zip_url) = urls
-                .iter()
-                .find(|u| u.to_ascii_lowercase().ends_with(".zip"))
-            {
-                let (ds, bytes) = winhttp_get_bytes(zip_url, "application/octet-stream")?;
-                if ds != 200 || bytes.is_empty() {
-                    return Err(format!("Failed to download release archive (HTTP {ds})."));
-                }
-                let zip_path = stage_dir.join("release.zip");
-                fs::write(&zip_path, &bytes).map_err(|e| format!("Write zip failed: {e}"))?;
-
-                let extract_dir = stage_dir.join("extracted");
-                fs::create_dir_all(&extract_dir).map_err(|e| e.to_string())?;
-
-                let tar_out = std::os::windows::process::CommandExt::creation_flags(
-                    Command::new("tar.exe")
-                        .arg("-xf")
-                        .arg(&zip_path)
-                        .arg("-C")
-                        .arg(&extract_dir)
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null()),
-                    CREATE_NO_WINDOW,
-                )
-                .status()
-                .map_err(|e| format!("tar.exe extraction failed: {e}"))?;
-
-                if !tar_out.success() {
-                    return Err("Failed to extract GitHub release archive.".into());
-                }
-
-                let exe = find_file_recursive(&extract_dir, "leetcord.exe")
-                    .ok_or_else(|| "leetcord.exe missing from GitHub release archive.".to_string())?;
-                let dll = find_file_recursive(&extract_dir, "leetcord_hook.dll")
-                    .ok_or_else(|| "leetcord_hook.dll missing from GitHub release archive.".to_string())?;
-                return Ok((exe, dll, format!("GitHub {tag}")));
-            }
         }
         Ok((404, _)) => {
             return Err("No public GitHub release published yet on 99f9/leetcord.".into());
