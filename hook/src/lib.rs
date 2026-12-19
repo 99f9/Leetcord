@@ -15,6 +15,7 @@ pub mod offsets;
 pub mod plugin_hub;
 pub mod plugins;
 pub mod ui_kit;
+pub mod update_toast;
 pub mod updater;
 
 use std::ffi::c_void;
@@ -167,12 +168,14 @@ pub fn trigger_update_check(allow_auto_stage: bool) {
     std::thread::spawn(move || {
         let res = updater::check_for_update();
         let now_str = config::local_time_hms();
-        let mut auto_stage_target: Option<(String, String)> = None;
+        let mut auto_stage_target: Option<updater::UpdateInfo> = None;
 
         if let Ok(mut st) = update_state_lock().lock() {
             st.checking = false;
             st.last_checked = now_str;
-            st.staged_version = updater::staged_update_version(&dll_dir());
+            let dir = dll_dir();
+            st.staged_version = updater::staged_update_version(&dir)
+                .or_else(|| updater::applied_update_version(&dir, updater::APP_VERSION));
 
             match res {
                 updater::UpdateCheckResult::UpdateAvailable(info) => {
@@ -217,10 +220,13 @@ pub fn trigger_update_check(allow_auto_stage: bool) {
                     }
 
                     let already_staged = st.staged_version.as_deref() == Some(info.latest_version.as_str());
-                    if allow_auto_stage && config::get().auto_update && !already_staged {
-                        if let Some(ref zurl) = info.zip_download_url {
-                            auto_stage_target = Some((zurl.clone(), info.latest_version.clone()));
-                        }
+                    if already_staged {
+                        st.last_status = format!(
+                            "Staged {} — ready to restart & apply!",
+                            info.latest_version
+                        );
+                    } else if allow_auto_stage && config::get().auto_update {
+                        auto_stage_target = Some(info.clone());
                     }
                     st.available = Some(info);
                 }
@@ -241,13 +247,16 @@ pub fn trigger_update_check(allow_auto_stage: bool) {
             }
         }
 
-        if let Some((zip_url, latest_ver)) = auto_stage_target {
-            run_stage_update_sync(zip_url, latest_ver);
+        update_toast::sync_with_update_state();
+
+        if let Some(info) = auto_stage_target {
+            run_stage_update_sync(info);
         }
     });
 }
 
-fn run_stage_update_sync(zip_url: String, latest_ver: String) {
+fn run_stage_update_sync(info: updater::UpdateInfo) {
+    let latest_ver = info.latest_version.clone();
     {
         let Ok(mut st) = update_state_lock().lock() else {
             return;
@@ -259,9 +268,20 @@ fn run_stage_update_sync(zip_url: String, latest_ver: String) {
         st.stage_error = None;
         st.last_status = format!("Downloading {latest_ver}...");
     }
-    log_line(&format!("Auto-updater: downloading {latest_ver} from {zip_url}"));
+    let src_label = info
+        .dll_download_url
+        .as_deref()
+        .or(info.zip_download_url.as_deref())
+        .unwrap_or(&info.release_url);
+    log_line(&format!("Auto-updater: downloading {latest_ver} ({src_label})"));
     let dir = dll_dir();
-    let res = updater::stage_update_zip(&zip_url, &latest_ver, &dir);
+    let res = updater::stage_update_assets(
+        info.exe_download_url.as_deref(),
+        info.dll_download_url.as_deref(),
+        info.zip_download_url.as_deref(),
+        &latest_ver,
+        &dir,
+    );
     if let Ok(mut st) = update_state_lock().lock() {
         st.staging = false;
         match res {
@@ -277,6 +297,7 @@ fn run_stage_update_sync(zip_url: String, latest_ver: String) {
             }
         }
     }
+    update_toast::sync_with_update_state();
 }
 
 pub fn trigger_download_and_stage() {
@@ -284,12 +305,8 @@ pub fn trigger_download_and_stage() {
         Some(i) => i,
         None => return,
     };
-    let Some(zip_url) = info.zip_download_url else {
-        return;
-    };
-    let latest_ver = info.latest_version;
     std::thread::spawn(move || {
-        run_stage_update_sync(zip_url, latest_ver);
+        run_stage_update_sync(info);
     });
 }
 

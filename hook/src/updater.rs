@@ -4,8 +4,8 @@
 //! (with redirect fallback on `github.com/99f9/leetcord/releases/latest` if API rate-limited).
 //!
 //! Supported release description tags:
-//!   - `[short message]`                        -> displayed in the Update UI card
-//!   - `{critical}` / `{recommended}` / `{hotfix}` -> controls mandatory lock vs dismissible vs silent
+//!   - `[short message]`                                -> displayed in the Update UI card & in-app notification
+//!   - `{critical}` / `{recommended}` / `{optional}`    -> controls mandatory lock vs recommended vs silent (`{hotfix}` also accepted)
 
 use std::ffi::c_void;
 
@@ -21,7 +21,7 @@ pub enum UpdateImportance {
     Critical,
     /// Recommended update (`{recommended}`, default): shown in Plugin Hub with Dismiss option.
     Recommended,
-    /// Minor/early hotfix (`{hotfix}`): completely silent in UI; still available via `LeetcordSetup.exe`.
+    /// Optional / minor hotfix (`{optional}` or `{hotfix}`): completely silent in UI; still available in Updater tab / `LeetcordSetup.exe`.
     Hotfix,
 }
 
@@ -30,8 +30,12 @@ impl UpdateImportance {
         match self {
             Self::Critical => "CRITICAL",
             Self::Recommended => "RECOMMENDED",
-            Self::Hotfix => "HOTFIX",
+            Self::Hotfix => "OPTIONAL",
         }
+    }
+
+    pub fn should_notify_in_app(self) -> bool {
+        matches!(self, Self::Recommended | Self::Critical)
     }
 }
 
@@ -43,7 +47,11 @@ pub struct UpdateInfo {
     pub latest_version: String,
     /// Direct URL to the GitHub release page.
     pub release_url: String,
-    /// Direct download URL to the `.zip` asset (if available).
+    /// Direct download URL to `leetcord.exe` asset (if available).
+    pub exe_download_url: Option<String>,
+    /// Direct download URL to `leetcord_hook.dll` asset (if available).
+    pub dll_download_url: Option<String>,
+    /// Direct download URL to a `.zip` release asset (only when actually present).
     pub zip_download_url: Option<String>,
     /// Optional short message extracted from `[...]` in the GitHub release description.
     pub message: Option<String>,
@@ -208,7 +216,7 @@ pub fn extract_release_importance(body: &str) -> UpdateImportance {
                 match token {
                     "critical" | "required" | "mandatory" => return UpdateImportance::Critical,
                     "recommended" | "recommanded" => return UpdateImportance::Recommended,
-                    "hotfix" | "silent" | "minor" => return UpdateImportance::Hotfix,
+                    "optional" | "hotfix" | "silent" | "minor" => return UpdateImportance::Hotfix,
                     _ => {}
                 }
                 i = close + 1;
@@ -220,8 +228,9 @@ pub fn extract_release_importance(body: &str) -> UpdateImportance {
     UpdateImportance::Recommended
 }
 
-fn extract_zip_download_url(json: &str) -> Option<String> {
+fn extract_all_download_urls(json: &str) -> Vec<String> {
     let needle = "\"browser_download_url\"";
+    let mut urls = Vec::new();
     let mut search_from = 0usize;
     while let Some(rel) = json[search_from..].find(needle) {
         let after_key = search_from + rel + needle.len();
@@ -234,10 +243,8 @@ fn extract_zip_download_url(json: &str) -> Option<String> {
                 while let Some(ch) = chars.next() {
                     match ch {
                         '"' => {
-                            if out.starts_with("https://")
-                                && out.to_ascii_lowercase().ends_with(".zip")
-                            {
-                                return Some(out);
+                            if out.starts_with("https://") {
+                                urls.push(out);
                             }
                             break;
                         }
@@ -253,7 +260,42 @@ fn extract_zip_download_url(json: &str) -> Option<String> {
         }
         search_from = after_key;
     }
-    None
+    urls
+}
+
+fn extract_release_asset_urls(
+    json: &str,
+    raw_tag: &str,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let urls = extract_all_download_urls(json);
+    let exe_url = urls
+        .iter()
+        .find(|u| u.to_ascii_lowercase().ends_with("/leetcord.exe"))
+        .cloned()
+        .or_else(|| {
+            Some(format!(
+                "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/{raw_tag}/leetcord.exe"
+            ))
+        });
+    let dll_url = urls
+        .iter()
+        .find(|u| u.to_ascii_lowercase().ends_with("/leetcord_hook.dll"))
+        .cloned()
+        .or_else(|| {
+            Some(format!(
+                "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/{raw_tag}/leetcord_hook.dll"
+            ))
+        });
+    let zip_url = urls
+        .into_iter()
+        .find(|u| u.to_ascii_lowercase().ends_with(".zip"));
+    (exe_url, dll_url, zip_url)
+}
+
+fn extract_zip_download_url(json: &str) -> Option<String> {
+    extract_all_download_urls(json)
+        .into_iter()
+        .find(|u| u.to_ascii_lowercase().ends_with(".zip"))
 }
 
 /// Cleans GitHub release markdown body into scannable plain lines for native GPUI rendering.
@@ -347,12 +389,7 @@ pub fn parse_github_release_entry(json: &str) -> Option<ReleaseEntry> {
     let summary = extract_release_message(&body);
     let importance = extract_release_importance(&body);
     let lines = parse_release_body_lines(&body);
-    let zip_download_url = extract_zip_download_url(json).or_else(|| {
-        let fmt_tag = format_tag(&tag);
-        Some(format!(
-            "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/{tag}/Leetcord-{fmt_tag}-win64.zip"
-        ))
-    });
+    let zip_download_url = extract_zip_download_url(json);
     Some(ReleaseEntry {
         tag: format_tag(&tag),
         title: name,
@@ -551,8 +588,9 @@ fn https_get_bytes(
         return Err("WinHttpOpen failed".to_string());
     }
 
+    let recv_timeout = if max_bytes > 512 * 1024 { 30_000 } else { 8_000 };
     unsafe {
-        WinHttpSetTimeouts(session, 4000, 5000, 5000, 6000);
+        WinHttpSetTimeouts(session, 5000, 6000, 6000, recv_timeout);
     }
 
     let host_w = wide_z(host);
@@ -643,22 +681,38 @@ fn https_get_bytes(
         );
     }
 
-    let mut loc_buf = [0u16; 512];
-    let mut loc_bytes = (loc_buf.len() * 2) as DWORD;
-    let loc_ok = unsafe {
+    // Dynamic 2-step Location query: GitHub signed asset redirects routinely exceed 900+ chars.
+    let mut loc_bytes: DWORD = 0;
+    unsafe {
         WinHttpQueryHeaders(
             req,
             WINHTTP_QUERY_LOCATION,
             std::ptr::null(),
-            loc_buf.as_mut_ptr() as *mut c_void,
+            std::ptr::null_mut(),
             &mut loc_bytes,
             std::ptr::null_mut(),
-        )
-    };
-    let location = if loc_ok != FALSE && loc_bytes > 0 {
-        let chars = (loc_bytes as usize) / 2;
-        let s = String::from_utf16_lossy(&loc_buf[..chars.min(loc_buf.len())]);
-        Some(s.trim_end_matches('\0').to_string())
+        );
+    }
+    let location = if loc_bytes > 0 && loc_bytes <= 64 * 1024 {
+        let mut loc_buf = vec![0u16; (loc_bytes as usize / 2) + 2];
+        let mut actual_bytes = (loc_buf.len() * 2) as DWORD;
+        let loc_ok = unsafe {
+            WinHttpQueryHeaders(
+                req,
+                WINHTTP_QUERY_LOCATION,
+                std::ptr::null(),
+                loc_buf.as_mut_ptr() as *mut c_void,
+                &mut actual_bytes,
+                std::ptr::null_mut(),
+            )
+        };
+        if loc_ok != FALSE && actual_bytes > 0 {
+            let chars = (actual_bytes as usize) / 2;
+            let s = String::from_utf16_lossy(&loc_buf[..chars.min(loc_buf.len())]);
+            Some(s.trim_end_matches('\0').to_string())
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -788,19 +842,14 @@ pub fn check_for_update_against(current: &str) -> UpdateCheckResult {
     let api_path = format!("/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest");
     let headers = "Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
 
-    let (tag, url, zip_url, message, importance) =
+    let (tag, url, exe_url, dll_url, zip_url, message, importance) =
         match https_get("api.github.com", &api_path, Some(headers), true, true) {
             Ok(resp) if resp.status == 200 => {
                 let body = resp.body_str();
                 match parse_github_release_json(&body) {
                     Some((t, u, m, imp)) => {
-                        let z = extract_zip_download_url(&body).or_else(|| {
-                            let ft = format_tag(&t);
-                            Some(format!(
-                                "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/{t}/Leetcord-{ft}-win64.zip"
-                            ))
-                        });
-                        (t, u, z, m, imp)
+                        let (eu, du, zu) = extract_release_asset_urls(&body, &t);
+                        (t, u, eu, du, zu, m, imp)
                     }
                     None => {
                         return UpdateCheckResult::Error(
@@ -816,11 +865,13 @@ pub fn check_for_update_against(current: &str) -> UpdateCheckResult {
                     Ok(resp) if (300..400).contains(&resp.status) => {
                         if let Some(loc) = resp.location {
                             if let Some(tag) = parse_tag_from_redirect_url(&loc) {
-                                let ft = format_tag(&tag);
-                                let z = Some(format!(
-                                    "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/{tag}/Leetcord-{ft}-win64.zip"
+                                let eu = Some(format!(
+                                    "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/{tag}/leetcord.exe"
                                 ));
-                                (tag, loc, z, None, UpdateImportance::Recommended)
+                                let du = Some(format!(
+                                    "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/{tag}/leetcord_hook.dll"
+                                ));
+                                (tag, loc, eu, du, None, None, UpdateImportance::Recommended)
                             } else {
                                 return UpdateCheckResult::NoReleaseYet;
                             }
@@ -845,6 +896,8 @@ pub fn check_for_update_against(current: &str) -> UpdateCheckResult {
             current_version: format_tag(current),
             latest_version: format_tag(&tag),
             release_url: url,
+            exe_download_url: exe_url,
+            dll_download_url: dll_url,
             zip_download_url: zip_url,
             message,
             importance,
@@ -968,8 +1021,10 @@ fn replace_binary_safely(
 /// Downloads the latest release binaries (`leetcord.exe` + `leetcord_hook.dll`, or `.zip` fallback)
 /// via WinHTTP into `<install_dir>\pending_update\`.
 #[cfg(windows)]
-pub fn stage_update_zip(
-    zip_url: &str,
+pub fn stage_update_assets(
+    exe_url: Option<&str>,
+    dll_url: Option<&str>,
+    zip_url: Option<&str>,
     latest_version: &str,
     install_dir: &std::path::Path,
 ) -> Result<std::path::PathBuf, String> {
@@ -985,32 +1040,46 @@ pub fn stage_update_zip(
 
     // 1. Primary path: direct `leetcord.exe` + `leetcord_hook.dll` assets on the GitHub Release
     let tag = format_tag(latest_version);
-    let direct_exe_url =
-        format!("https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/{tag}/leetcord.exe");
-    let direct_dll_url =
-        format!("https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/{tag}/leetcord_hook.dll");
-    if let (Ok(exe_bytes), Ok(dll_bytes)) = (
-        download_https_bytes(&direct_exe_url, 32 * 1024 * 1024),
-        download_https_bytes(&direct_dll_url, 32 * 1024 * 1024),
-    ) {
-        if exe_bytes.len() > 256
-            && &exe_bytes[0..2] == b"MZ"
-            && dll_bytes.len() > 256
-            && &dll_bytes[0..2] == b"MZ"
-        {
-            std::fs::write(stage_dir.join("leetcord.exe"), &exe_bytes)
-                .map_err(|e| format!("Stage write exe failed: {e}"))?;
-            std::fs::write(stage_dir.join("leetcord_hook.dll"), &dll_bytes)
-                .map_err(|e| format!("Stage write dll failed: {e}"))?;
-            let _ = std::fs::write(stage_dir.join("version.txt"), latest_version.as_bytes());
-            return Ok(stage_dir);
-        }
-    }
+    let fallback_exe = format!(
+        "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/{tag}/leetcord.exe"
+    );
+    let fallback_dll = format!(
+        "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/{tag}/leetcord_hook.dll"
+    );
+    let resolved_exe_url = exe_url.unwrap_or(&fallback_exe);
+    let resolved_dll_url = dll_url.unwrap_or(&fallback_dll);
 
-    // 2. Fallback: legacy `.zip` release archive
-    let bytes = download_https_bytes(zip_url, 32 * 1024 * 1024)?;
+    let direct_err = match (
+        download_https_bytes(resolved_exe_url, 32 * 1024 * 1024),
+        download_https_bytes(resolved_dll_url, 32 * 1024 * 1024),
+    ) {
+        (Ok(exe_bytes), Ok(dll_bytes)) => {
+            if exe_bytes.len() > 256
+                && &exe_bytes[0..2] == b"MZ"
+                && dll_bytes.len() > 256
+                && &dll_bytes[0..2] == b"MZ"
+            {
+                std::fs::write(stage_dir.join("leetcord.exe"), &exe_bytes)
+                    .map_err(|e| format!("Stage write exe failed: {e}"))?;
+                std::fs::write(stage_dir.join("leetcord_hook.dll"), &dll_bytes)
+                    .map_err(|e| format!("Stage write dll failed: {e}"))?;
+                let _ = std::fs::write(stage_dir.join("version.txt"), latest_version.as_bytes());
+                return Ok(stage_dir);
+            }
+            "Downloaded leetcord.exe / leetcord_hook.dll failed PE validation".to_string()
+        }
+        (Err(e), _) => format!("leetcord.exe: {e}"),
+        (_, Err(e)) => format!("leetcord_hook.dll: {e}"),
+    };
+
+    // 2. Fallback: `.zip` release archive (only when the release actually has one)
+    let Some(zip_url) = zip_url else {
+        return Err(direct_err);
+    };
+    let bytes = download_https_bytes(zip_url, 32 * 1024 * 1024)
+        .map_err(|zip_err| format!("{direct_err}; zip fallback: {zip_err}"))?;
     if bytes.len() < 4 || &bytes[0..2] != b"PK" {
-        return Err("Release assets (leetcord.exe / leetcord_hook.dll or ZIP) could not be downloaded".into());
+        return Err(format!("{direct_err}; zip fallback invalid archive"));
     }
 
     let extract_dir = stage_dir.join("extracted");
@@ -1088,6 +1157,22 @@ pub fn staged_update_version(install_dir: &std::path::Path) -> Option<String> {
     }
 }
 
+/// Returns the version already swapped onto disk by the background watcher (awaiting Discord restart),
+/// if newer than `current_ver`.
+pub fn applied_update_version(install_dir: &std::path::Path, current_ver: &str) -> Option<String> {
+    let marker = install_dir.join("applied_update.txt");
+    let ver = std::fs::read_to_string(&marker)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    if is_newer_version(current_ver, &ver) {
+        Some(ver)
+    } else {
+        let _ = std::fs::remove_file(&marker);
+        None
+    }
+}
+
 /// Outcome of applying a staged 1-click update directly in pure Rust.
 #[derive(Clone, Debug)]
 pub struct ApplyUpdateReport {
@@ -1135,7 +1220,8 @@ pub fn apply_staged_update(
     let exe_dst = install_dir.join("leetcord.exe");
     let exe_bytes = replace_binary_safely(&staged_exe, &exe_dst, unique_id)?;
 
-    // 2. Both binaries verified on disk -> clean up staging & unlocked old backups
+    // 2. Both binaries verified on disk -> record applied version, clean up staging & old backups
+    let _ = std::fs::write(install_dir.join("applied_update.txt"), version.as_bytes());
     let _ = std::fs::remove_dir_all(&stage);
     cleanup_old_backups(install_dir);
 
@@ -1187,22 +1273,43 @@ pub fn apply_staged_update_and_restart(
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    let report = apply_staged_update(install_dir, true)?;
-    crate::log_line(&format!(
-        "[updater] Verified {} on disk (dll={}B, exe={}B, watcher_restarted={})",
-        report.version, report.dll_bytes, report.exe_bytes, report.watcher_restarted
-    ));
+    let stage = install_dir.join("pending_update");
+    if stage.join("leetcord.exe").is_file() && stage.join("leetcord_hook.dll").is_file() {
+        let report = apply_staged_update(install_dir, true)?;
+        crate::log_line(&format!(
+            "[updater] Verified {} on disk (dll={}B, exe={}B, watcher_restarted={})",
+            report.version, report.dll_bytes, report.exe_bytes, report.watcher_restarted
+        ));
+    } else if let Some(applied_ver) = applied_update_version(install_dir, APP_VERSION) {
+        crate::log_line(&format!(
+            "[updater] {applied_ver} already applied on disk by watcher; restarting Discord..."
+        ));
+    } else {
+        return Err("No staged update found in pending_update".into());
+    }
 
     let inst_esc = install_dir.to_string_lossy().replace('\'', "''");
+    let discord_exe_arg = std::env::current_exe()
+        .ok()
+        .map(|p| p.to_string_lossy().replace('\'', "''"))
+        .unwrap_or_default();
+    let launch_stmt = if !discord_exe_arg.is_empty() {
+        format!(
+            "Start-Process -FilePath $exe -ArgumentList @('--discord','{discord_exe_arg}') -WorkingDirectory '{inst_esc}'"
+        )
+    } else {
+        format!("Start-Process -FilePath $exe -WorkingDirectory '{inst_esc}'")
+    };
     let script = format!(
         "$ErrorActionPreference='SilentlyContinue'; \
          Start-Sleep -Milliseconds 400; \
          Stop-Process -Id {pid} -Force; \
          Start-Sleep -Milliseconds 700; \
          $exe = Join-Path '{inst}' 'leetcord.exe'; \
-         if (Test-Path $exe) {{ Start-Process -FilePath $exe -WorkingDirectory '{inst}' }}",
+         if (Test-Path $exe) {{ {launch} }}",
         pid = discord_pid,
         inst = inst_esc,
+        launch = launch_stmt,
     );
 
     std::process::Command::new("powershell.exe")
@@ -1242,6 +1349,13 @@ mod tests {
             extract_release_importance("{hotfix} [Quiet fix]"),
             UpdateImportance::Hotfix
         );
+        assert_eq!(
+            extract_release_importance("{optional} [Small tweak]"),
+            UpdateImportance::Hotfix
+        );
+        assert!(!UpdateImportance::Hotfix.should_notify_in_app());
+        assert!(UpdateImportance::Recommended.should_notify_in_app());
+        assert!(UpdateImportance::Critical.should_notify_in_app());
         assert_eq!(
             extract_release_importance("No tag"),
             UpdateImportance::Recommended
@@ -1325,6 +1439,63 @@ mod tests {
             .flatten()
             .any(|e| e.file_name().to_string_lossy().contains(".old."));
         assert!(!leftover_old);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extract_release_assets_prefers_direct_pe_and_omits_fake_zip() {
+        let json = r#"{
+            "tag_name": "v1.0.2",
+            "assets": [
+                {"browser_download_url": "https://github.com/99f9/Leetcord/releases/download/v1.0.2/leetcord.exe"},
+                {"browser_download_url": "https://github.com/99f9/Leetcord/releases/download/v1.0.2/LeetcordSetup.exe"},
+                {"browser_download_url": "https://github.com/99f9/Leetcord/releases/download/v1.0.2/leetcord_hook.dll"}
+            ]
+        }"#;
+        let (eu, du, zu) = extract_release_asset_urls(json, "v1.0.2");
+        assert_eq!(
+            eu.as_deref(),
+            Some("https://github.com/99f9/Leetcord/releases/download/v1.0.2/leetcord.exe")
+        );
+        assert_eq!(
+            du.as_deref(),
+            Some("https://github.com/99f9/Leetcord/releases/download/v1.0.2/leetcord_hook.dll")
+        );
+        assert_eq!(zu, None);
+    }
+
+    #[test]
+    #[ignore]
+    fn live_stage_latest_github_release_assets() {
+        let root = std::env::temp_dir().join(format!(
+            "leetcord_live_stage_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        match check_for_update_against("0.0.1") {
+            UpdateCheckResult::UpdateAvailable(info) => {
+                let staged = stage_update_assets(
+                    info.exe_download_url.as_deref(),
+                    info.dll_download_url.as_deref(),
+                    info.zip_download_url.as_deref(),
+                    &info.latest_version,
+                    &root,
+                )
+                .expect("live stage_update_assets must follow GitHub 302 redirect and download PE pair");
+                assert!(has_pe_header(&staged.join("leetcord.exe")));
+                assert!(has_pe_header(&staged.join("leetcord_hook.dll")));
+                println!(
+                    "PASS live auto-update stage {}: exe={}B dll={}B",
+                    info.latest_version,
+                    std::fs::metadata(staged.join("leetcord.exe")).unwrap().len(),
+                    std::fs::metadata(staged.join("leetcord_hook.dll")).unwrap().len(),
+                );
+            }
+            other => panic!("Expected UpdateAvailable against 0.0.1, got {other:?}"),
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

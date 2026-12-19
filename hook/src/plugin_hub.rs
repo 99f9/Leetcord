@@ -1328,6 +1328,9 @@ fn handle_click_action(action: ClickAction, app: *mut u8) {
             if let Ok(mut s) = state_lock().lock() {
                 s.update_dismissed = true;
             }
+            if let Some(info) = crate::update_state_snapshot().available {
+                crate::update_toast::dismiss_for(&info.latest_version);
+            }
         }
         ACT_FONT_SET_PRESET => {
             if let Some(&(family, label, _)) = FONT_PRESETS.get(action.arg as usize) {
@@ -1532,7 +1535,9 @@ pub unsafe fn render_native_tab(out_ptr: *mut u8, tab_idx: usize) -> *mut u8 {
     // Optional dismissible update banner (only when not already on Updater tab)
     if !update_dismissed && tab_idx != TAB_UPDATER {
         if let Some(ref info) = upd_state.available {
-            if info.importance == UpdateImportance::Recommended {
+            if info.importance == UpdateImportance::Recommended
+                && !crate::update_toast::is_dismissed_for(&info.latest_version)
+            {
                 let mut msg_col = Div::new()
                     .flex_col()
                     .gap(2.0)
