@@ -801,7 +801,7 @@
     <footer class="cta-wrap ui-settle" style="--s:3">
       <button class="cta" id="cta" type="button" disabled>Scanning Discord builds…</button>
       <div class="sub-foot">
-        <span id="footStatus">v1.0.0 · 9 built-in plugins · Zero disk edits</span>
+        <span id="footStatus">v1.0.2 · 9 built-in plugins · Zero disk edits</span>
         <button class="reset-link" id="resetLink" type="button">Back</button>
       </div>
     </footer>
@@ -1285,10 +1285,10 @@
       if (firstAvail) firstAvail.classList.add('selected');
     }
 
-    const ver = data.installedVersion || 'v1.0.0';
+    const ver = data.installedVersion || 'v1.0.2';
     footStatus.textContent = data.installed
       ? `${ver} installed · ${data.watcherRunning ? 'Watcher running' : 'Watcher stopped'}`
-      : 'v1.0.0 · 9 built-in plugins · Zero disk edits';
+      : `${ver} · 9 built-in plugins · Zero disk edits`;
 
     sync(false);
   }

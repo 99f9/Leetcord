@@ -56,8 +56,18 @@ pub struct SettingsOffsets {
     pub shared_string_from_rva: u32,
     pub section_main_rva: u32,
     pub section_id_offset: u32,
+    /// True on Canary 2.0.102020+ where `host::section::main` is wrapped in a profiling closure
+    /// (`fn(out, span_id, env)` where `env[0] = user_settings` and `env[4] = cx`).
+    pub section_main_env_abi: bool,
     pub try_redirect_section_rva: u32,
     pub sync_section_panel_rva: u32,
+    /// `UserSettings::panel_for_section` (Phoenix 2.0+ declarative settings panels: sub-tabs
+    /// like `Overrides` / `Logging`). Returning `None` for Leetcord tabs prevents stray sub-items.
+    pub panel_for_section_rva: u32,
+    /// `HashMap<SettingsSection, Rc<dyn SectionRenderer>>::contains_key` called by the unified
+    /// SettingsHost v2/legacy dispatcher. Returning `0` for Leetcord tabs forces all 5 tabs
+    /// through `host::section::main` instead of Discord's migrated v2 panels (Experiments / Devices / MFA).
+    pub v2_section_contains_key_rva: u32,
     pub canonical_section_rva: u32,
     pub parent_section_rva: u32,
     pub empty_any_element_rva: u32,
@@ -92,6 +102,8 @@ impl SettingsOffsets {
             self.section_main_rva,
             self.try_redirect_section_rva,
             self.sync_section_panel_rva,
+            self.panel_for_section_rva,
+            self.v2_section_contains_key_rva,
             self.canonical_section_rva,
             self.parent_section_rva,
             self.empty_any_element_rva,
@@ -111,12 +123,14 @@ impl SettingsOffsets {
         vals.iter().filter(|&&v| v != 0).count()
     }
 
-    pub const TOTAL_COUNT: usize = 22;
+    pub const TOTAL_COUNT: usize = 24;
+    pub const CACHE_SCHEMA: u32 = 2;
 
     pub fn to_json(&self) -> String {
         format!(
             concat!(
                 "{{\n",
+                "  \"schema\": {},\n",
                 "  \"version\": \"{}\",\n",
                 "  \"source\": \"{}\",\n",
                 "  \"category_table_rva\": \"0x{:x}\",\n",
@@ -129,8 +143,11 @@ impl SettingsOffsets {
                 "  \"shared_string_from_rva\": \"0x{:x}\",\n",
                 "  \"section_main_rva\": \"0x{:x}\",\n",
                 "  \"section_id_offset\": \"0x{:x}\",\n",
+                "  \"section_main_env_abi\": {},\n",
                 "  \"try_redirect_section_rva\": \"0x{:x}\",\n",
                 "  \"sync_section_panel_rva\": \"0x{:x}\",\n",
+                "  \"panel_for_section_rva\": \"0x{:x}\",\n",
+                "  \"v2_section_contains_key_rva\": \"0x{:x}\",\n",
                 "  \"canonical_section_rva\": \"0x{:x}\",\n",
                 "  \"parent_section_rva\": \"0x{:x}\",\n",
                 "  \"empty_any_element_rva\": \"0x{:x}\",\n",
@@ -153,6 +170,7 @@ impl SettingsOffsets {
                 "  \"panic_location_rva\": \"0x{:x}\"\n",
                 "}}\n"
             ),
+            Self::CACHE_SCHEMA,
             self.version,
             self.source.as_str(),
             self.category_table_rva,
@@ -165,8 +183,11 @@ impl SettingsOffsets {
             self.shared_string_from_rva,
             self.section_main_rva,
             self.section_id_offset,
+            self.section_main_env_abi,
             self.try_redirect_section_rva,
             self.sync_section_panel_rva,
+            self.panel_for_section_rva,
+            self.v2_section_contains_key_rva,
             self.canonical_section_rva,
             self.parent_section_rva,
             self.empty_any_element_rva,
@@ -817,6 +838,7 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
     // -------------------------------------------------------------------------
     let mut section_main_rva = 0u32;
     let mut section_id_offset = 0x61fu32;
+    let mut section_main_env_abi = false;
     let mut empty_any_element_rva = 0u32;
     let mut gpui_div_rva = 0u32;
     let mut div_into_any_rva = 0u32;
@@ -875,11 +897,11 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
                     slice[idx + off_pos + 2],
                     slice[idx + off_pos + 3],
                 ]);
-                if (0x100..=0x2000).contains(&off_val) {
+                if (0x200..=0x2000).contains(&off_val) {
                     let hit_rva = pe.text_rva + (r_lo + idx) as u32;
                     if let Some((fn_start, fn_end)) = pe.enclosing_function(hit_rva) {
                         let fn_len = (fn_end - fn_start) as usize;
-                        if fn_len >= 4000 {
+                        if fn_len >= 0x180 {
                             if let Some(body) = pe.text_slice(fn_start, fn_len) {
                                 // Find the LAST jump-table switch on `off_val` inside this function
                                 let mut jt_end_off = (hit_rva - fn_start) as usize + jt_len;
@@ -1013,6 +1035,7 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
                                 if cand_empty != 0 && cand_into != 0 {
                                     section_main_rva = fn_start;
                                     section_id_offset = off_val;
+                                    section_main_env_abi = detect_section_main_env_abi(body);
                                     empty_any_element_rva = cand_empty;
                                     gpui_div_rva = cand_div;
                                     div_into_any_rva = cand_into;
@@ -1050,6 +1073,10 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
     let mut mana_button_on_click_off = 0x298u32;
 
     let mut phoenix_funcs: Vec<(u32, u32)> = Vec::new();
+    // Collect `(cand_rva, first_loc_tgt, count)` for every `lea rdx, [rip + phoenix_loc]; ...; call <cand>`.
+    // On Phoenix 2.0.101989+/102020+, `RefCell::borrow_mut` is also `#[track_caller]` with a
+    // `phoenix.rs` location and can appear earlier in `.text` than `gpui::div()` (~4 calls vs ~19).
+    let mut div_cands: Vec<(u32, u32, u32)> = Vec::new();
     for &(lea_rva, tgt) in &xrefs {
         if phoenix_loc_rvas.contains(&tgt) {
             if let Some(f) = pe.enclosing_function(lea_rva) {
@@ -1057,7 +1084,6 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
                     phoenix_funcs.push(f);
                 }
             }
-            // In phoenix.rs, `lea rdx, [rip + phoenix_loc]` (`48 8D 15 ...`) is passed right to `gpui::div`
             if gpui_div_rva == 0 {
                 if let Some(b) = pe.text_slice(lea_rva, 3) {
                     if b == [0x48, 0x8D, 0x15] {
@@ -1067,13 +1093,29 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
                                 .map(|x| x[0] == 0xE9)
                                 .unwrap_or(false)
                             {
-                                gpui_div_rva = div_cand;
-                                panic_location_rva = tgt;
+                                if let Some(entry) =
+                                    div_cands.iter_mut().find(|e| e.0 == div_cand)
+                                {
+                                    entry.2 += 1;
+                                } else {
+                                    div_cands.push((div_cand, tgt, 1));
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+    if gpui_div_rva == 0 && !div_cands.is_empty() {
+        div_cands.sort_by(|a, b| b.2.cmp(&a.2));
+        if let Some(&(cand, loc, _)) = div_cands
+            .iter()
+            .find(|&&(c, _, _)| is_gpui_div_fn(pe, c))
+            .or_else(|| div_cands.first())
+        {
+            gpui_div_rva = cand;
+            panic_location_rva = loc;
         }
     }
 
@@ -1474,21 +1516,29 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
         }
     }
 
-    // Resolve `UserSettings::try_redirect_section` (in `section_main - 0x6000..section_main`,
-    // unique `EB 02 B3 02` return-2 path) so clicking our 6 sidebar tabs never redirects to Account!
+    // Resolve `UserSettings::try_redirect_section` (near `section_main` / `sidebar_main`,
+    // unique `EB 02 B3 02` return-2 path) so clicking our 5 sidebar tabs never redirects to Account!
+    let settings_lo = section_main_rva
+        .min(if sidebar_main_rva != 0 { sidebar_main_rva } else { section_main_rva })
+        .saturating_sub(0x8_0000)
+        .max(pe.text_rva);
+    let settings_hi = section_main_rva
+        .max(sidebar_main_rva)
+        .saturating_add(0x8_0000)
+        .min(pe.text_rva + pe.text.len() as u32);
+    let settings_win_len = settings_hi.saturating_sub(settings_lo) as usize;
+
     let mut try_redirect_section_rva = 0u32;
-    if section_main_rva > pe.text_rva + 0x1000 {
-        let win_start = section_main_rva.saturating_sub(0x6000).max(pe.text_rva);
-        let win_len = (section_main_rva - win_start) as usize;
-        if let Some(win) = pe.text_slice(win_start, win_len) {
+    if settings_win_len > 0x100 {
+        if let Some(win) = pe.text_slice(settings_lo, settings_win_len) {
             const PAT_RET2: [u8; 4] = [0xEB, 0x02, 0xB3, 0x02];
             let mut pos = 0usize;
             while pos + PAT_RET2.len() <= win.len() {
                 if let Some(rel) = win[pos..].windows(PAT_RET2.len()).position(|w| w == PAT_RET2) {
-                    let hit_rva = win_start + (pos + rel) as u32;
+                    let hit_rva = settings_lo + (pos + rel) as u32;
                     if let Some((fb, fe)) = pe.enclosing_function(hit_rva) {
                         let sz = fe - fb;
-                        if (0x120..=0x350).contains(&sz) {
+                        if (0x100..=0x700).contains(&sz) {
                             try_redirect_section_rva = fb;
                             break;
                         }
@@ -1501,7 +1551,7 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
         }
     }
 
-    // Resolve `UserSettings::sync_section_panel` (unique fn in `section_main - 0x6000..section_main`
+    // Resolve `UserSettings::sync_section_panel` (unique fn near `section_main` / `sidebar_main`
     // referencing `"experiments_panel"` in `.rdata`). Prevents `0x04`/`0x05`/`0x06` from emitting
     // `"sessions_panel"` / `"account_mfa_nested_panel"` / `"account_standing_panel"` redirects!
     let mut sync_section_panel_rva = 0u32;
@@ -1511,18 +1561,16 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
         .position(|w| w == b"experiments_panel")
     {
         let exp_rva = pe.rdata_rva + exp_off as u32;
-        let win_start = section_main_rva.saturating_sub(0x6000).max(pe.text_rva);
-        let win_len = section_main_rva.saturating_sub(win_start) as usize;
-        if let Some(win) = pe.text_slice(win_start, win_len) {
+        if let Some(win) = pe.text_slice(settings_lo, settings_win_len) {
             for j in 0..win.len().saturating_sub(7) {
                 if (win[j] == 0x48 || win[j] == 0x4C)
                     && win[j + 1] == 0x8D
                     && (win[j + 2] & 0xC7) == 5
                 {
                     let disp = i32::from_le_bytes([win[j + 3], win[j + 4], win[j + 5], win[j + 6]]);
-                    let tgt = (win_start + j as u32 + 7).wrapping_add(disp as u32);
+                    let tgt = (settings_lo + j as u32 + 7).wrapping_add(disp as u32);
                     if tgt == exp_rva {
-                        if let Some((fb, _)) = pe.enclosing_function(win_start + j as u32) {
+                        if let Some((fb, _)) = pe.enclosing_function(settings_lo + j as u32) {
                             sync_section_panel_rva = fb;
                             break;
                         }
@@ -1532,13 +1580,19 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
         }
     }
 
+    // Resolve `UserSettings::panel_for_section` (Phoenix 2.0+ declarative panel builder).
+    // Strategy 1: fast byte signature; Strategy 2: register-agnostic structural scan over `.pdata`
+    // functions around the Settings crate (size 0x600..0x6000 taking `r8b` into a section jump table).
+    let panel_for_section_rva = find_panel_for_section(pe, settings_lo, settings_win_len, section_main_rva);
+
+    let v2_section_contains_key_rva = find_v2_section_contains_key(pe, section_main_rva).unwrap_or(0);
+
     // -------------------------------------------------------------------------
     // 11. Resolve `SettingsSection::canonical_section` and `SettingsSection::parent_section`:
     //     Both check `(section & 0x1c) == 4` (i.e. `0x04..=0x07`) and map them to `0x01` (Account).
-    //     Patching `and cl, 0x1c; cmp cl, 4` -> `cmp cl, 7; nop; nop; nop` stops Discord from
-    //     highlighting Account in the sidebar, prefixing the header with "Account / ...", and
-    //     forcibly calling `set_section(Account)` when our Changelog/Backup/Updater tabs (`0x04..=0x06`)
-    //     are open — while preserving `0x07` (Family Center) untouched.
+    //     Patching `and cl, 0x1c; cmp cl, 4` -> `cmp cl, 7; nop; nop; nop` (with detour fallback
+    //     in `lib.rs` if LLVM ever changes the codegen) stops Discord from highlighting Account in
+    //     the sidebar, prefixing the header with "Account / ...", and redirecting our tabs.
     // -------------------------------------------------------------------------
     const CANONICAL_SECTION_PAT: [u8; 18] = [
         0x0F, 0xB6, 0xD1, // movzx edx, cl
@@ -1556,10 +1610,15 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
         0x0C, 0x01, // or al, 1
         0xC3, // ret
     ];
-    let canonical_section_rva = find_all_subslice(pe.text, &CANONICAL_SECTION_PAT)
+    let mut canonical_section_rva = find_all_subslice(pe.text, &CANONICAL_SECTION_PAT)
         .first()
         .map(|&off| pe.text_rva + off as u32)
         .unwrap_or(0);
+    if canonical_section_rva == 0 {
+        canonical_section_rva =
+            find_canonical_section_from_sidebar(pe, sidebar_main_rva, section_id_offset)
+                .unwrap_or(0);
+    }
     let parent_section_rva = find_all_subslice(pe.text, &PARENT_SECTION_PAT)
         .first()
         .map(|&off| pe.text_rva + off as u32)
@@ -1578,8 +1637,11 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
         shared_string_from_rva,
         section_main_rva,
         section_id_offset,
+        section_main_env_abi,
         try_redirect_section_rva,
         sync_section_panel_rva,
+        panel_for_section_rva,
+        v2_section_contains_key_rva,
         canonical_section_rva,
         parent_section_rva,
         empty_any_element_rva,
@@ -1604,6 +1666,31 @@ pub fn auto_find_offsets(pe: &PeView, version: &str) -> Result<SettingsOffsets, 
     })
 }
 
+/// Detects Canary 2.0.102020+'s profiling-closure ABI for `host::section::main`:
+/// `fn(out: *mut AnyElement, span_id: u32, env: *const [usize; 5])` where the prologue
+/// saves `r8` (`env`) and unpacks `[env+0x00]..[env+0x20]` (`this`, `a3`, `a4`, `window`, `cx`).
+fn detect_section_main_env_abi(body: &[u8]) -> bool {
+    let hdr = &body[..body.len().min(0xE0)];
+    // Check if the prologue unpacks 4 consecutive 8-byte fields (+0x08, +0x10, +0x18, +0x20) from the same base reg.
+    for rm in 0u8..8 {
+        if rm == 4 || rm == 5 {
+            continue; // skip rsp/rbp stack frame loads
+        }
+        let has_off = |disp: u8| {
+            hdr.windows(4).any(|w| {
+                (w[0] == 0x48 || w[0] == 0x4C || w[0] == 0x49 || w[0] == 0x4D)
+                    && w[1] == 0x8B
+                    && (w[2] & 0xC7) == (0x40 | rm)
+                    && w[3] == disp
+            })
+        };
+        if has_off(0x08) && has_off(0x10) && has_off(0x18) && has_off(0x20) {
+            return true;
+        }
+    }
+    false
+}
+
 fn find_jump_table_lea_rcx(code: &[u8]) -> Option<usize> {
     for i in 0..code.len().saturating_sub(16) {
         if code[i] == 0x48
@@ -1620,6 +1707,254 @@ fn find_jump_table_lea_rcx(code: &[u8]) -> Option<usize> {
             && code[i + 15] == 0xE0
         {
             return Some(i);
+        }
+    }
+    None
+}
+
+/// Verifies that `rva` is `gpui::div()` (allocates `Box<Interactivity>` with 8-byte alignment
+/// and large stack frame) rather than a `#[track_caller]` `RefCell::borrow_mut` helper.
+fn is_gpui_div_fn(pe: &PeView, rva: u32) -> bool {
+    let Some(code) = pe.text_slice(rva, 0x140) else {
+        return false;
+    };
+    if code.is_empty() || code[0] == 0xE9 {
+        return false;
+    }
+    // Reject `RefCell::borrow_mut` (`cmp qword [rcx+disp8], 0` or `mov qword [rcx+disp8], -1` in prologue)
+    let hdr = &code[..code.len().min(32)];
+    let is_refcell_borrow = hdr.windows(5).any(|w| w[0] == 0x48 && w[1] == 0x83 && w[2] == 0x79 && w[4] == 0x00)
+        || hdr.windows(8).any(|w| {
+            w[0] == 0x48
+                && w[1] == 0xC7
+                && w[2] == 0x41
+                && w[4] == 0xFF
+                && w[5] == 0xFF
+                && w[6] == 0xFF
+                && w[7] == 0xFF
+        });
+    if is_refcell_borrow {
+        return false;
+    }
+    // `gpui::div()` either allocates a large stack frame (`sub rsp, imm32 >= 0x200`)
+    // or calls `__rust_alloc(sizeof(Interactivity), 8)` (`mov edx, 8` = `BA 08 00 00 00`).
+    let has_large_frame = code[..code.len().min(24)].windows(7).any(|w| {
+        w[0] == 0x48
+            && w[1] == 0x81
+            && w[2] == 0xEC
+            && u32::from_le_bytes([w[3], w[4], w[5], w[6]]) >= 0x200
+    });
+    let has_align8_alloc = !find_all_subslice(code, &[0xBA, 0x08, 0x00, 0x00, 0x00]).is_empty();
+    has_large_frame || has_align8_alloc
+}
+
+/// Resolves `UserSettings::panel_for_section` across Phoenix 2.0+ builds:
+/// 1. Fast byte signature inside the Settings window (and fallback full `.text`).
+/// 2. Register-agnostic structural `.pdata` scan: finds the unique large (`0x600..0x6000`)
+///    section switch taking `r8b` (`section_id`) into a jump table (`48 63 04 .. FF E0`).
+fn find_panel_for_section(
+    pe: &PeView,
+    settings_lo: u32,
+    settings_win_len: usize,
+    section_main_rva: u32,
+) -> u32 {
+    const PANEL_PAT: [u8; 21] = [
+        0x41, 0x0F, 0xB6, 0xC0, // movzbl r8b, eax
+        0x49, 0xC7, 0xC4, 0xFF, 0xFF, 0xFF, 0xFF, // mov r12, -1
+        0x41, 0xBE, 0x20, 0x00, 0x00, 0x00, // mov r14d, 0x20
+        0xFF, 0xC8, // dec eax
+        0x83, 0xF8, // cmp eax, imm8
+    ];
+    if let Some(win) = pe.text_slice(settings_lo, settings_win_len) {
+        if let Some(rel) = win.windows(PANEL_PAT.len()).position(|w| w == PANEL_PAT) {
+            if let Some((fb, _)) = pe.enclosing_function(settings_lo + rel as u32) {
+                return fb;
+            }
+        }
+    }
+    if let Some(pos) = find_all_subslice(pe.text, &PANEL_PAT).into_iter().next() {
+        if let Some((fb, _)) = pe.enclosing_function(pe.text_rva + pos as u32) {
+            return fb;
+        }
+    }
+
+    // Structural fallback (completely independent of LLVM register assignment / Vec capacity).
+    let scan_lo = section_main_rva.saturating_sub(0x40_0000).max(pe.text_rva);
+    let scan_hi = section_main_rva.saturating_add(0x40_0000);
+    for pass in 0..2 {
+        let (lo, hi) = if pass == 0 {
+            (scan_lo, scan_hi)
+        } else {
+            (pe.text_rva, pe.text_rva.saturating_add(0x60_0000))
+        };
+        let count = pe.pdata.len() / 12;
+        for i in 0..count {
+            let b = u32::from_le_bytes(pe.pdata[i * 12..i * 12 + 4].try_into().unwrap());
+            if b < lo || b >= hi {
+                continue;
+            }
+            let e = u32::from_le_bytes(pe.pdata[i * 12 + 4..i * 12 + 8].try_into().unwrap());
+            let sz = e.saturating_sub(b);
+            if !(0x600..=0x6000).contains(&sz) {
+                continue;
+            }
+            let Some(hdr) = pe.text_slice(b, 0x90) else {
+                continue;
+            };
+            let has_r8b = !find_all_subslice(hdr, &[0x41, 0x0F, 0xB6]).is_empty()
+                || !find_all_subslice(hdr, &[0x45, 0x0F, 0xB6]).is_empty();
+            let has_jt = !find_all_subslice(hdr, &[0x48, 0x63, 0x04]).is_empty()
+                && !find_all_subslice(hdr, &[0xFF, 0xE0]).is_empty();
+            let has_cmp = hdr
+                .windows(3)
+                .any(|w| w[0] == 0x83 && (0xF8..=0xFF).contains(&w[1]) && (0x18..=0x30).contains(&w[2]));
+            if has_r8b && has_jt && has_cmp && crate::detour::can_hook_slice(hdr) {
+                return b;
+            }
+        }
+    }
+    0
+}
+
+/// Structural fallback for `SettingsSection::canonical_section`: in `UserSettings::render`,
+/// Discord reads `mov cl, [reg + section_id_offset]` and immediately calls `canonical_section(cl)`.
+fn find_canonical_section_from_sidebar(
+    pe: &PeView,
+    sidebar_main_rva: u32,
+    section_id_offset: u32,
+) -> Option<u32> {
+    let (sb, se) = pe.enclosing_function(sidebar_main_rva)?;
+    let body = pe.text_slice(sb, (se - sb) as usize)?;
+    let off_le = section_id_offset.to_le_bytes();
+    for i in 0..body.len().saturating_sub(24) {
+        // `mov cl, byte ptr [reg + disp32]` -> `8A (88..8F) <off_le>`
+        if body[i] == 0x8A
+            && (body[i + 1] & 0xF8) == 0x88
+            && body[i + 2..i + 6] == off_le
+        {
+            if let Some((_, tgt)) = find_first_call(pe, sb + i as u32 + 6, 0x18) {
+                if let Some((cb, ce)) = pe.enclosing_function(tgt) {
+                    if cb == tgt && (ce - cb) <= 0x60 {
+                        return Some(tgt);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Semantic verifier for `hashbrown::HashMap<SettingsSection, Rc<dyn SectionRenderer>>::contains_key`:
+/// checks H2 top-7-bit shift (`shr reg, 0x39`), SIMD `pcmpeqb` + `pmovmskb` + `bsf`,
+/// 24-byte bucket stride (`add reg, -0x18`), and detour-hookable prologue.
+pub(crate) fn is_swisstable_contains_key(pe: &PeView, rva: u32) -> bool {
+    let Some(sub) = pe.text_slice(rva, 0x140) else {
+        return false;
+    };
+    if sub.len() < 0x80 || sub[0] == 0xE9 || !crate::detour::can_hook_slice(sub) {
+        return false;
+    }
+    let has_shr39 = sub
+        .windows(3)
+        .any(|w| w[0] == 0xC1 && (w[1] & 0xF8) == 0xE8 && w[2] == 0x39);
+    let has_pcmpeqb = !find_all_subslice(sub, &[0x0F, 0x74]).is_empty();
+    let has_pmovmskb = !find_all_subslice(sub, &[0x0F, 0xD7]).is_empty();
+    let has_bsf = !find_all_subslice(sub, &[0x0F, 0xBC]).is_empty();
+    let has_stride24 = sub
+        .windows(3)
+        .any(|w| w[0] == 0x83 && (w[1] & 0xF8) == 0xC0 && w[2] == 0xE8);
+    has_shr39 && has_pcmpeqb && has_pmovmskb && has_bsf && has_stride24
+}
+
+/// Resolves `HashMap<SettingsSection, Rc<dyn SectionRenderer>>::contains_key` called by the
+/// unified SettingsHost v2/legacy dispatcher in Phoenix 2.0.101989+.
+///
+/// Register-agnostic and vtable-slot-agnostic: locates any `Arc<dyn SettingsHost>` vtable
+/// dispatch triad `(S, S-8, S-16)` (`0x20 <= S <= 0xA0`) immediately after
+/// `call contains_key; [nop]; test al, al` and verifies the callee via `is_swisstable_contains_key`.
+fn find_v2_section_contains_key(pe: &PeView, section_main_rva: u32) -> Option<u32> {
+    let text_end = pe.text_rva + pe.text.len() as u32;
+    let near_lo = section_main_rva.saturating_sub(0x40_0000).max(pe.text_rva);
+    let near_hi = section_main_rva.saturating_add(0x40_0000).min(text_end);
+    let wide_hi = pe.text_rva.saturating_add(0x80_0000).min(text_end);
+    let ranges = [(near_lo, near_hi), (pe.text_rva, wide_hi)];
+
+    for (r_lo, r_hi) in ranges {
+        if r_hi <= r_lo + 0x120 {
+            continue;
+        }
+        let Some(region) = pe.text_slice(r_lo, (r_hi - r_lo) as usize) else {
+            continue;
+        };
+        for i in 0..region.len().saturating_sub(0x120) {
+            // `mov r64, [r_vt + 0x10]` (Arc<dyn Trait> alignment field in vtable)
+            let b0 = region[i];
+            if (b0 & 0xF8) != 0x48 || region[i + 1] != 0x8B || region[i + 3] != 0x10 {
+                continue;
+            }
+            let m1 = region[i + 2];
+            if (m1 & 0xC0) != 0x40 || matches!(m1 & 7, 4 | 5) {
+                continue;
+            }
+            let base_rm = m1 & 7;
+            let rex_b = b0 & 1;
+
+            // Followed within 4..12 bytes by `mov r64, [r_vt + S]` (`0x20 <= S <= 0xA0`, `S % 8 == 0`)
+            for d in 4..12 {
+                let c0 = region[i + d];
+                if (c0 & 0xF9) != (0x48 | rex_b) || region[i + d + 1] != 0x8B {
+                    continue;
+                }
+                let m2 = region[i + d + 2];
+                let s = region[i + d + 3];
+                if (m2 & 0xC7) != (0x40 | base_rm) || !(0x20..=0xA0).contains(&s) || (s & 7) != 0 {
+                    continue;
+                }
+                let win_end = (i + d + 0x120).min(region.len());
+                let win = &region[i + d + 4..win_end];
+                let has_slot = |slot: u8| {
+                    win.windows(4).any(|w| {
+                        (w[0] & 0xF8) == 0x48
+                            && w[1] == 0x8B
+                            && (w[2] & 0xC0) == 0x40
+                            && w[3] == slot
+                    })
+                };
+                if !has_slot(s - 8) || !has_slot(s - 16) {
+                    break;
+                }
+                let pre_start = i.saturating_sub(0x40);
+                let pre = &region[pre_start..i];
+                let mut last_call = None;
+                for k in 0..pre.len().saturating_sub(7) {
+                    if pre[k] == 0xE8
+                        && ((pre[k + 5] == 0x90 && pre[k + 6] == 0x84 && pre[k + 7] == 0xC0)
+                            || (pre[k + 5] == 0x84 && pre[k + 6] == 0xC0))
+                    {
+                        let call_rva = r_lo + (pre_start + k) as u32;
+                        let rel = i32::from_le_bytes([
+                            pre[k + 1],
+                            pre[k + 2],
+                            pre[k + 3],
+                            pre[k + 4],
+                        ]);
+                        let tgt = (call_rva + 5).wrapping_add(rel as u32);
+                        if pe.is_text_rva(tgt)
+                            && pe
+                                .enclosing_function(tgt)
+                                .map(|(b, _)| b == tgt)
+                                .unwrap_or(true)
+                            && is_swisstable_contains_key(pe, tgt)
+                        {
+                            last_call = Some(tgt);
+                        }
+                    }
+                }
+                if let Some(tgt) = last_call {
+                    return Some(tgt);
+                }
+                break;
+            }
         }
     }
     None
@@ -1662,8 +1997,18 @@ pub fn validate_offsets(pe: &PeView, o: &SettingsOffsets) -> bool {
     if find_jump_table_lea_rcx(st_bytes).is_none() {
         return false;
     }
+    if o.version.starts_with("2.") && !pe.is_text_rva(o.panel_for_section_rva) {
+        return false;
+    }
+    if o.v2_section_contains_key_rva != 0 {
+        if !is_swisstable_contains_key(pe, o.v2_section_contains_key_rva) {
+            return false;
+        }
+    } else if find_v2_section_contains_key(pe, o.section_main_rva).is_some() {
+        return false;
+    }
     pe.is_text_rva(o.section_visible_pred_rva)
-        && pe.is_text_rva(o.gpui_div_rva)
+        && is_gpui_div_fn(pe, o.gpui_div_rva)
         && pe.is_text_rva(o.mana_button_new_rva)
         && pe.is_text_rva(o.app_notify_rva)
 }
@@ -1728,6 +2073,12 @@ fn parse_offsets_json(
         &sub[..=end]
     };
 
+    if source == OffsetSource::Cache
+        && extract_json_u32(block, "schema") != Some(SettingsOffsets::CACHE_SCHEMA)
+    {
+        return None;
+    }
+
     Some(SettingsOffsets {
         version: expected_version.to_string(),
         source,
@@ -1741,8 +2092,12 @@ fn parse_offsets_json(
         shared_string_from_rva: extract_json_u32(block, "shared_string_from_rva")?,
         section_main_rva: extract_json_u32(block, "section_main_rva")?,
         section_id_offset: extract_json_u32(block, "section_id_offset").unwrap_or(0x61f),
+        section_main_env_abi: block.contains("\"section_main_env_abi\": true"),
         try_redirect_section_rva: extract_json_u32(block, "try_redirect_section_rva").unwrap_or(0),
         sync_section_panel_rva: extract_json_u32(block, "sync_section_panel_rva").unwrap_or(0),
+        panel_for_section_rva: extract_json_u32(block, "panel_for_section_rva").unwrap_or(0),
+        v2_section_contains_key_rva: extract_json_u32(block, "v2_section_contains_key_rva")
+            .unwrap_or(0),
         canonical_section_rva: extract_json_u32(block, "canonical_section_rva").unwrap_or(0),
         parent_section_rva: extract_json_u32(block, "parent_section_rva").unwrap_or(0),
         empty_any_element_rva: extract_json_u32(block, "empty_any_element_rva")?,
@@ -2001,5 +2356,119 @@ pub fn fetch_github_offsets_json() -> Option<String> {
         WinHttpCloseHandle(h_conn);
         WinHttpCloseHandle(h_sess);
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_schema_rejects_stale_json_and_accepts_current() {
+        let stale = r#"{
+  "version": "2.0.36492.0",
+  "category_table_rva": "0x1",
+  "section_visible_pred_rva": "0x2",
+  "category_header_render_rva": "0x3",
+  "section_title_rva": "0x4",
+  "shared_string_from_rva": "0x5",
+  "section_main_rva": "0x6",
+  "empty_any_element_rva": "0x7",
+  "gpui_div_rva": "0x8",
+  "div_into_any_rva": "0x9",
+  "div_push_any_rva": "0xa",
+  "mana_text_new_rva": "0xb",
+  "div_child_mana_text_rva": "0xc",
+  "mana_button_new_rva": "0xd",
+  "div_child_mana_button_rva": "0xe",
+  "rgba_to_hsla_rva": "0xf",
+  "app_notify_rva": "0x10",
+  "panic_location_rva": "0x11"
+}"#;
+        assert!(parse_offsets_json(stale, "2.0.36492.0", OffsetSource::Cache).is_none());
+        // Remote GitHub JSON without a local schema field stays readable
+        assert!(parse_offsets_json(stale, "2.0.36492.0", OffsetSource::GitHub).is_some());
+
+        let fresh = stale.replacen(
+            "{\n",
+            &format!("{{\n  \"schema\": {},\n", SettingsOffsets::CACHE_SCHEMA),
+            1,
+        );
+        assert!(parse_offsets_json(&fresh, "2.0.36492.0", OffsetSource::Cache).is_some());
+    }
+
+    #[test]
+    #[ignore]
+    fn verify_all_installed_phoenix_binaries() {
+        let local = std::env::var("LOCALAPPDATA").unwrap();
+        let mut exes = Vec::new();
+        for (dir, exe_name) in [
+            ("DiscordCanary", "DiscordCanary.exe"),
+            ("Discord", "Discord.exe"),
+            ("DiscordPTB", "DiscordPTB.exe"),
+        ] {
+            let root = std::path::PathBuf::from(&local).join(dir);
+            if let Ok(rd) = fs::read_dir(&root) {
+                for ent in rd.flatten() {
+                    let name = ent.file_name().to_string_lossy().into_owned();
+                    if name.starts_with("phoenix-") {
+                        let p = ent.path().join(exe_name);
+                        if p.exists() {
+                            exes.push((name, p));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(!exes.is_empty(), "No installed Phoenix binaries found");
+        for (tag, path) in exes {
+            let ver = read_file_version(&path);
+            let bytes = fs::read(&path).expect("read exe");
+            let pe = PeView::from_disk_bytes(&bytes).expect("parse PE");
+            let off = auto_find_offsets(&pe, &ver)
+                .unwrap_or_else(|e| panic!("auto_find_offsets failed on {tag} ({ver}): {e}"));
+            assert!(
+                validate_offsets(&pe, &off),
+                "validate_offsets failed on {tag} ({ver})"
+            );
+            // Verify round-trip JSON + schema check
+            let json = off.to_json();
+            let parsed = parse_offsets_json(&json, &ver, OffsetSource::Cache)
+                .expect("round-trip cache parse failed");
+            assert!(validate_offsets(&pe, &parsed));
+
+            // Verify EVERY installed Settings detour target is hookable by detour.rs!
+            let hook_targets = [
+                ("section_visible_pred", off.section_visible_pred_rva),
+                ("category_header_render", off.category_header_render_rva),
+                ("section_title", off.section_title_rva),
+                ("section_main", off.section_main_rva),
+                ("try_redirect_section", off.try_redirect_section_rva),
+                ("sync_section_panel", off.sync_section_panel_rva),
+                ("panel_for_section", off.panel_for_section_rva),
+                ("v2_section_contains_key", off.v2_section_contains_key_rva),
+            ];
+            for (hname, rva) in hook_targets {
+                if rva != 0 {
+                    let slice = pe.text_slice(rva, 32).expect("text slice");
+                    assert!(
+                        crate::detour::can_hook_slice(slice),
+                        "{tag} ({ver}): {hname} @ 0x{rva:x} NOT hookable by detour.rs!"
+                    );
+                }
+            }
+            println!(
+                "PASS {tag} (v{ver}): {}/{} offsets in {}ms | sec=0x{:x}(env={}) panel=0x{:x} v2_ck=0x{:x} div=0x{:x} canon=0x{:x}",
+                off.resolved_count(),
+                SettingsOffsets::TOTAL_COUNT,
+                off.scan_ms,
+                off.section_main_rva,
+                off.section_main_env_abi,
+                off.panel_for_section_rva,
+                off.v2_section_contains_key_rva,
+                off.gpui_div_rva,
+                off.canonical_section_rva,
+            );
+        }
     }
 }

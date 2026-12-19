@@ -1,6 +1,6 @@
 [package]
 name = "leetcord-sdk"
-version = "1.0.0"
+version = "1.0.2"
 edition = "2021"
 description = "Zero-dependency C-ABI SDK for writing external native Rust DLL plugins for Leetcord (Discord Phoenix)"
 license = "MIT"

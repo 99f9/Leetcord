@@ -4465,8 +4465,10 @@ unsafe fn build_changelog_page(p: &ThemePalette, state: &ChangelogFetchState) ->
                 ChangelogFetchState::Error(e) => {
                     format!("Could not reach GitHub ({e}). Showing local build notes:")
                 }
-                _ => "No published GitHub release on 99f9/leetcord yet. Showing local v1.0.0 build notes:"
-                    .into(),
+                _ => format!(
+                    "No published GitHub release on 99f9/leetcord yet. Showing local v{} build notes:",
+                    updater::APP_VERSION
+                ),
             };
             page = page.child_div(txt(&notice, p.text_secondary, 12.5, 17.0));
 

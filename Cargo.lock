@@ -4,19 +4,19 @@ version = 4
 
 [[package]]
 name = "leetcord"
-version = "1.0.0"
+version = "1.0.2"
 dependencies = [
  "leetcord-hook",
 ]
 
 [[package]]
 name = "leetcord-hook"
-version = "1.0.0"
+version = "1.0.2"
 
 [[package]]
 name = "leetcord-sdk"
-version = "1.0.0"
+version = "1.0.2"
 
 [[package]]
 name = "leetcord-setup"
-version = "1.0.0"
+version = "1.0.2"

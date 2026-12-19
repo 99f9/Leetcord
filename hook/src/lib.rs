@@ -232,7 +232,7 @@ pub fn trigger_update_check(allow_auto_stage: bool) {
                 updater::UpdateCheckResult::NoReleaseYet => {
                     log_line("Update check: no published GitHub release found yet on 99f9/leetcord.");
                     st.available = None;
-                    st.last_status = "No published GitHub release yet (dev v1.0.0)".into();
+                    st.last_status = format!("No published GitHub release yet (dev v{})", updater::APP_VERSION);
                 }
                 updater::UpdateCheckResult::Error(e) => {
                     log_line(&format!("Update check skipped: {e}"));
@@ -300,6 +300,7 @@ pub fn trigger_apply_and_restart() -> Result<(), String> {
 static STAFF_CATEGORY_ENTRY_VA: AtomicUsize = AtomicUsize::new(0);
 static INJECTED_SECTION_ID: AtomicU8 = AtomicU8::new(0x17);
 static SECTION_ID_OFFSET: AtomicU32 = AtomicU32::new(0x61f);
+static SECTION_MAIN_ENV_ABI: AtomicBool = AtomicBool::new(false);
 static SHARED_STRING_FROM_ADDR: AtomicUsize = AtomicUsize::new(0);
 
 static ORIG_SECTION_VISIBLE_PRED: AtomicUsize = AtomicUsize::new(0);
@@ -308,6 +309,10 @@ static ORIG_SECTION_TITLE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SECTION_MAIN: AtomicUsize = AtomicUsize::new(0);
 static ORIG_TRY_REDIRECT_SECTION: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SYNC_SECTION_PANEL: AtomicUsize = AtomicUsize::new(0);
+static ORIG_PANEL_FOR_SECTION: AtomicUsize = AtomicUsize::new(0);
+static ORIG_V2_SECTION_CONTAINS_KEY: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CANONICAL_SECTION: AtomicUsize = AtomicUsize::new(0);
+static ORIG_PARENT_SECTION: AtomicUsize = AtomicUsize::new(0);
 static ORIG_USER_SETTINGS_DROP: AtomicUsize = AtomicUsize::new(0);
 static LAST_LOGGED_TAB: AtomicU32 = AtomicU32::new(u32::MAX);
 
@@ -332,6 +337,16 @@ type SectionMainFn = unsafe extern "C" fn(
 type TryRedirectSectionFn =
     unsafe extern "C" fn(user_settings: *mut u8, section_id: u8, cx: *mut u8) -> u8;
 type SyncSectionPanelFn = unsafe extern "C" fn(user_settings: *mut u8, cx: *mut u8);
+type PanelForSectionFn = unsafe extern "C" fn(
+    out: *mut u8,
+    user_settings: *const u8,
+    section_id: u8,
+    a4: *const u8,
+    a5: *const u8,
+) -> *mut u8;
+type V2SectionContainsKeyFn =
+    unsafe extern "C" fn(map: *const u8, section_id_ptr: *const u8) -> u8;
+type CanonicalSectionFn = unsafe extern "C" fn(section_id: u8) -> u8;
 type UserSettingsDropFn = unsafe extern "C" fn(rc_ptr: *mut u8);
 
 // ============================================================================
@@ -382,14 +397,27 @@ unsafe extern "C" fn hook_section_title(out: *mut u8, section_id: u8) -> *mut u8
 
 unsafe extern "C" fn hook_section_main(
     out: *mut u8,
-    user_settings: *const u8,
+    a2: *const u8,
     a3: *const u8,
     a4: *const u8,
     a5: *const u8,
     a6: *mut u8,
 ) -> *mut u8 {
+    let (user_settings, cx) = if SECTION_MAIN_ENV_ABI.load(Ordering::Relaxed) {
+        // Canary 2.0.102020+ profiling-closure ABI: `(out, span_id, env)`
+        // where `env[0] = user_settings` and `env[4] = cx`.
+        if a3.is_null() {
+            let orig: SectionMainFn = std::mem::transmute(ORIG_SECTION_MAIN.load(Ordering::Acquire));
+            return orig(out, a2, a3, a4, a5, a6);
+        }
+        let env = a3 as *const usize;
+        (*env.add(0) as *const u8, *env.add(4) as *mut u8)
+    } else {
+        (a2, a6)
+    };
+
     // Capture Context<UserSettings> (app + entity_id) for instant GPUI re-renders
-    gpui::capture_user_settings_ctx(a6);
+    gpui::capture_user_settings_ctx(cx);
     USER_SETTINGS_PTR.store(user_settings as usize, Ordering::Release);
 
     if !user_settings.is_null() {
@@ -411,7 +439,7 @@ unsafe extern "C" fn hook_section_main(
     }
 
     let orig: SectionMainFn = std::mem::transmute(ORIG_SECTION_MAIN.load(Ordering::Acquire));
-    orig(out, user_settings, a3, a4, a5, a6)
+    orig(out, a2, a3, a4, a5, a6)
 }
 
 /// Prevents Discord's `try_redirect_section` from redirecting our 3 reused legacy IDs
@@ -443,6 +471,61 @@ unsafe extern "C" fn hook_sync_section_panel(user_settings: *mut u8, cx: *mut u8
     let orig: SyncSectionPanelFn =
         std::mem::transmute(ORIG_SYNC_SECTION_PANEL.load(Ordering::Acquire));
     orig(user_settings, cx);
+}
+
+/// Prevents Phoenix 2.0's declarative panel system (`panel_for_section`) from hijacking our
+/// 5 Leetcord tabs (`Plugins` -> Experiments, `Backup & Restore` -> Logged-in Devices,
+/// `Updater` -> MFA / Security Keys, etc.) by forcing the native `None` fast-path (`0xFF`).
+unsafe extern "C" fn hook_panel_for_section(
+    out: *mut u8,
+    user_settings: *const u8,
+    section_id: u8,
+    a4: *const u8,
+    a5: *const u8,
+) -> *mut u8 {
+    let orig: PanelForSectionFn =
+        std::mem::transmute(ORIG_PANEL_FOR_SECTION.load(Ordering::Acquire));
+    if leetcord_tab_for_section_id(section_id).is_some() {
+        return orig(out, user_settings, 0xFF, a4, a5);
+    }
+    orig(out, user_settings, section_id, a4, a5)
+}
+
+/// Prevents Phoenix 2.0.101989+'s unified SettingsHost v2 section registry from intercepting
+/// our 5 Leetcord tabs (Experiments `0x16`, Devices `0x04`, MFA `0x05`, etc.) so the host
+/// drops any cached v2 panel and routes straight to `host::section::main`.
+unsafe extern "C" fn hook_v2_section_contains_key(
+    map: *const u8,
+    section_id_ptr: *const u8,
+) -> u8 {
+    if !section_id_ptr.is_null() && leetcord_tab_for_section_id(*section_id_ptr).is_some() {
+        return 0;
+    }
+    let orig: V2SectionContainsKeyFn =
+        std::mem::transmute(ORIG_V2_SECTION_CONTAINS_KEY.load(Ordering::Acquire));
+    orig(map, section_id_ptr)
+}
+
+/// Detour fallback for `SettingsSection::canonical_section` if a future LLVM codegen change
+/// makes the 6-byte in-place bitmask patch inapplicable.
+unsafe extern "C" fn hook_canonical_section(section_id: u8) -> u8 {
+    if leetcord_tab_for_section_id(section_id).is_some() {
+        return section_id;
+    }
+    let orig: CanonicalSectionFn =
+        std::mem::transmute(ORIG_CANONICAL_SECTION.load(Ordering::Acquire));
+    orig(section_id)
+}
+
+/// Detour fallback for `SettingsSection::parent_section` if a future LLVM codegen change
+/// makes the 6-byte in-place bitmask patch inapplicable.
+unsafe extern "C" fn hook_parent_section(section_id: u8) -> u8 {
+    if leetcord_tab_for_section_id(section_id).is_some() {
+        return 0;
+    }
+    let orig: CanonicalSectionFn =
+        std::mem::transmute(ORIG_PARENT_SECTION.load(Ordering::Acquire));
+    orig(section_id)
 }
 
 unsafe extern "C" fn hook_user_settings_drop(rc_ptr: *mut u8) {
@@ -610,6 +693,7 @@ fn init_hooks() {
         STAFF_CATEGORY_ENTRY_VA.store(staff_va, Ordering::Release);
         INJECTED_SECTION_ID.store(off.injected_section_id, Ordering::Release);
         SECTION_ID_OFFSET.store(off.section_id_offset, Ordering::Release);
+        SECTION_MAIN_ENV_ABI.store(off.section_main_env_abi, Ordering::Release);
         SHARED_STRING_FROM_ADDR.store(base + off.shared_string_from_rva as usize, Ordering::Release);
 
         // Expand `category_table[staff_idx]`'s `(ptr, len)` slice in RAM to expose all 5 native
@@ -652,21 +736,18 @@ fn init_hooks() {
         }
 
         // Patch `SettingsSection::canonical_section` and `SettingsSection::parent_section`
-        // in RAM so `0x04`/`0x05`/`0x06` (Changelog / Backup & Restore / Updater) are treated as
-        // independent top-level sections instead of Account sub-tabs (`(cl & 0x1c) == 4` -> `cl == 7`),
-        // keeping `0x07` (Family Center) and `Account` sub-tabs completely intact.
-        unsafe fn patch_account_subtab_mask(addr: usize, label: &str) {
+        // in RAM so `0x04`/`0x05`/`0x06` are treated as independent top-level sections instead of
+        // Account sub-tabs (`(cl & 0x1c) == 4` -> `cl == 7`), with an automatic detour fallback
+        // if a future build compiles the predicate differently.
+        unsafe fn patch_account_subtab_mask(addr: usize, label: &str) -> bool {
             const ORIG: [u8; 6] = [0x80, 0xE1, 0x1C, 0x80, 0xF9, 0x04]; // and cl, 0x1c; cmp cl, 4
             const PATCH: [u8; 6] = [0x80, 0xF9, 0x07, 0x90, 0x90, 0x90]; // cmp cl, 7; nop; nop; nop
             let cur = std::slice::from_raw_parts(addr as *const u8, 6);
             if cur == PATCH {
-                return;
+                return true;
             }
             if cur != ORIG {
-                log_line(&format!(
-                    "WARN: unexpected bytes at {label} @ 0x{addr:x} ({cur:02x?}) — skipping patch"
-                ));
-                return;
+                return false;
             }
             let mut old_p = 0u32;
             if VirtualProtect(addr as *mut c_void, 6, 0x40 /* PAGE_EXECUTE_READWRITE */, &mut old_p) != 0 {
@@ -677,22 +758,46 @@ fn init_hooks() {
                 log_line(&format!(
                     "Patched {label} @ 0x{addr:x} (detached 0x04/0x05/0x06 from Account)"
                 ));
+                true
             } else {
                 log_line(&format!("WARN: VirtualProtect failed for {label} @ 0x{addr:x}"));
+                false
             }
         }
         if off.canonical_section_rva != 0 {
+            let fn_addr = base + off.canonical_section_rva as usize;
             // `canonical_section` begins with `0F B6 D1` (3B), followed by `80 E1 1C 80 F9 04`
-            patch_account_subtab_mask(
-                base + off.canonical_section_rva as usize + 3,
-                "SettingsSection::canonical_section",
-            );
+            if !patch_account_subtab_mask(fn_addr + 3, "SettingsSection::canonical_section") {
+                match detour::install_hook(fn_addr, hook_canonical_section as *const () as usize) {
+                    Ok(h) => {
+                        ORIG_CANONICAL_SECTION.store(h.trampoline, Ordering::Release);
+                        log_line(&format!(
+                            "Hooked SettingsSection::canonical_section fallback @ 0x{fn_addr:x} (stolen={}B)",
+                            h.stolen_len
+                        ));
+                    }
+                    Err(e) => log_line(&format!(
+                        "WARN: SettingsSection::canonical_section patch+detour fallback failed: {e}"
+                    )),
+                }
+            }
         }
         if off.parent_section_rva != 0 {
-            patch_account_subtab_mask(
-                base + off.parent_section_rva as usize,
-                "SettingsSection::parent_section",
-            );
+            let fn_addr = base + off.parent_section_rva as usize;
+            if !patch_account_subtab_mask(fn_addr, "SettingsSection::parent_section") {
+                match detour::install_hook(fn_addr, hook_parent_section as *const () as usize) {
+                    Ok(h) => {
+                        ORIG_PARENT_SECTION.store(h.trampoline, Ordering::Release);
+                        log_line(&format!(
+                            "Hooked SettingsSection::parent_section fallback @ 0x{fn_addr:x} (stolen={}B)",
+                            h.stolen_len
+                        ));
+                    }
+                    Err(e) => log_line(&format!(
+                        "WARN: SettingsSection::parent_section patch+detour fallback failed: {e}"
+                    )),
+                }
+            }
         }
 
         let mut active = 0usize;
@@ -701,6 +806,12 @@ fn init_hooks() {
             total += 1;
         }
         if off.sync_section_panel_rva != 0 {
+            total += 1;
+        }
+        if off.panel_for_section_rva != 0 {
+            total += 1;
+        }
+        if off.v2_section_contains_key_rva != 0 {
             total += 1;
         }
         if off.user_settings_drop_rva != 0 {
@@ -763,9 +874,10 @@ fn init_hooks() {
                 ORIG_SECTION_MAIN.store(h.trampoline, Ordering::Release);
                 active += 1;
                 log_line(&format!(
-                    "Hooked host::section::main @ 0x{:x} (stolen={}B)",
+                    "Hooked host::section::main @ 0x{:x} (stolen={}B, env_abi={})",
                     base + off.section_main_rva as usize,
-                    h.stolen_len
+                    h.stolen_len,
+                    off.section_main_env_abi
                 ));
             }
             Err(e) => log_line(&format!("ERROR hooking host::section::main: {e}")),
@@ -804,6 +916,42 @@ fn init_hooks() {
                     ));
                 }
                 Err(e) => log_line(&format!("ERROR hooking sync_section_panel: {e}")),
+            }
+        }
+
+        if off.panel_for_section_rva != 0 {
+            match detour::install_hook(
+                base + off.panel_for_section_rva as usize,
+                hook_panel_for_section as *const () as usize,
+            ) {
+                Ok(h) => {
+                    ORIG_PANEL_FOR_SECTION.store(h.trampoline, Ordering::Release);
+                    active += 1;
+                    log_line(&format!(
+                        "Hooked panel_for_section @ 0x{:x} (stolen={}B)",
+                        base + off.panel_for_section_rva as usize,
+                        h.stolen_len
+                    ));
+                }
+                Err(e) => log_line(&format!("ERROR hooking panel_for_section: {e}")),
+            }
+        }
+
+        if off.v2_section_contains_key_rva != 0 {
+            match detour::install_hook(
+                base + off.v2_section_contains_key_rva as usize,
+                hook_v2_section_contains_key as *const () as usize,
+            ) {
+                Ok(h) => {
+                    ORIG_V2_SECTION_CONTAINS_KEY.store(h.trampoline, Ordering::Release);
+                    active += 1;
+                    log_line(&format!(
+                        "Hooked v2_section_contains_key @ 0x{:x} (stolen={}B)",
+                        base + off.v2_section_contains_key_rva as usize,
+                        h.stolen_len
+                    ));
+                }
+                Err(e) => log_line(&format!("ERROR hooking v2_section_contains_key: {e}")),
             }
         }
 

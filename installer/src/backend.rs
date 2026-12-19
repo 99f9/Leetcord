@@ -654,8 +654,9 @@ pub fn scan_system_json() -> String {
         .collect();
 
     format!(
-        r#"{{"type":"scan","installed":{},"installedVersion":"v1.0.0","watcherRunning":{},"installDir":"{}","installDirDisplay":"%LocalAppData%\\Leetcord","savedChannels":"{}","autoStart":{},"shortcut":{},"builds":[{}]}}"#,
+        r#"{{"type":"scan","installed":{},"installedVersion":"v{}","watcherRunning":{},"installDir":"{}","installDirDisplay":"%LocalAppData%\\Leetcord","savedChannels":"{}","autoStart":{},"shortcut":{},"builds":[{}]}}"#,
         installed,
+        env!("CARGO_PKG_VERSION"),
         watcher_running,
         json_escape(&install_dir.to_string_lossy()),
         json_escape(&saved_channels),
@@ -957,7 +958,11 @@ fn split_https_url(url: &str) -> Option<(String, String)> {
 
 fn winhttp_get_bytes(url: &str, accept: &str) -> Result<(u32, Vec<u8>), String> {
     let (host, path) = split_https_url(url).ok_or_else(|| format!("Invalid HTTPS URL: {url}"))?;
-    let agent_w = to_wide("LeetcordSetup/1.0.0 (+https://github.com/99f9/leetcord)");
+    let agent_w = to_wide(concat!(
+        "LeetcordSetup/",
+        env!("CARGO_PKG_VERSION"),
+        " (+https://github.com/99f9/leetcord)"
+    ));
     let host_w = to_wide(&host);
     let verb_w = to_wide("GET");
     let path_w = to_wide(&path);
